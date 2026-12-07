@@ -102,8 +102,8 @@ void matVec_float32(T_in *__restrict a, T_in *__restrict b, T_out *__restrict c)
 
     //TODO: check k, m is dividsible by 16
 
-    ///home/shouyud/PROJECT/mlir-aie/ironenv/lib/python3.12/site-packages/mlir_aie/include/aie_api/detail/aie2p/emulated_mmul_intrinsics.hpp
-    ///home/shouyud/PROJECT/mlir-aie/ironenv/lib/python3.12/site-packages/llvm-aie/lib/clang/19/include/aie2p_vmult.h
+    //<site-packages>/mlir_aie/include/aie_api/detail/aie2p/emulated_mmul_intrinsics.hpp
+    //<site-packages>/llvm-aie/lib/clang/19/include/aie2p_vmult.h
     
     for(unsigned int col = 0; col< k; col +=16){
 
@@ -173,7 +173,7 @@ extern "C"
 } // extern "C"
 
 
-// // from /home/shouyud/PROJECT/mlir-aie/ironenv/lib/python3.12/site-packages/mlir_aie/include/aie_api/detail/aie2p/emulated_mmul_intrinsics.hpp
+// // from <site-packages>/mlir_aie/include/aie_api/detail/aie2p/emulated_mmul_intrinsics.hpp
 // inline v16float extract_v4float_broadcast_to_v16float( v16float v, int idx ) {
 //     return (v16float) broadcast_elem_128( (v16int32)v, idx );
 // }

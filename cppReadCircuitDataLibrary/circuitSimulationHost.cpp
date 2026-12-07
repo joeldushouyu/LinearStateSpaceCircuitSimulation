@@ -10,7 +10,6 @@
 
 
 // Add this function to your file (e.g., above main())
-// filepath: /home/shouyud/LinearStateSpaceCircuitSimulation/NPUproject/twoCTPerCircuit/host/host.cpp
 #include <fstream>
 #include <sstream>
 #include <map>

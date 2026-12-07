@@ -6,7 +6,7 @@ import sys
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
 from aie.extras.context import mlir_mod_ctx
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 import math
 
 import numpy as np
@@ -16,7 +16,7 @@ from ml_dtypes import bfloat16
 from aie.extras.context import mlir_mod_ctx
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 
 import numpy as np
 import sys
@@ -24,7 +24,7 @@ import sys
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
 from aie.extras.context import mlir_mod_ctx
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 
 from aie.dialects import memref
 
@@ -36,7 +36,7 @@ import aie.utils.trace as trace_utils
 from aie.utils.trace import PortEvent
 from aie.utils.trace_events_enum import CoreEvent, MemEvent, ShimTileEvent, MemTileEvent
 from enum import IntEnum
-from aie.extras.dialects.ext.arith import constant, index_cast
+from aie.extras.dialects.arith import constant, index_cast
 
 from aie.ir import *
 from aie.ir import MemRefType, IndexType
@@ -62,7 +62,7 @@ from helper_func import generate_packet_attribute, custom_ceil
 def setup_CT_0_2(in_data_ty, out_data_ty, control_package_ty,
                  buffer_size:int, total_size:int):
 
-    ComputeTile_0_2 = tile(0,2, allocation_scheme="basic-sequential")
+    ComputeTile_0_2 = tile(0,2)
     ComputeTile_0_2.attributes["controlled_id"] = generate_packet_attribute(0, 26)    
     #NOTE: mem_bank flag seem not working anymore after Tile() is configure to basic-sequential address mode
     offset = 1024 # reserve for stack
@@ -111,12 +111,12 @@ def setup_CT_0_2(in_data_ty, out_data_ty, control_package_ty,
         
         with block[1]:
             use_lock(in_buffer_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-            dma_bd(in_buffer[0], offset=0, len=buffer_size)
+            dma_bd(in_buffer[0], offset=0, transfer_len=buffer_size)
             use_lock(in_buffer_con_lock, LockAction.Release, value=1)
             next_bd(block[2])
         with block[2]:
             use_lock(in_buffer_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-            dma_bd(in_buffer[0], offset=buffer_size, len=buffer_size)
+            dma_bd(in_buffer[0], offset=buffer_size, transfer_len=buffer_size)
             use_lock(in_buffer_con_lock, LockAction.Release, value=1)
             next_bd(block[1])
             
@@ -124,27 +124,27 @@ def setup_CT_0_2(in_data_ty, out_data_ty, control_package_ty,
             s1 = dma_start(DMAChannelDir.MM2S, 0, dest=block[4], chain=block[6])
         with block[4]:
             use_lock(out_buffer_con_lock, LockAction.AcquireGreaterEqual, value=1)
-            dma_bd(out_buffer[0], offset=0, len=buffer_size, packet=(0,20)) #NOTE: Error to be fixed in passThrough kernel
+            dma_bd(out_buffer[0], offset=0, transfer_len=buffer_size, packet=(0,20)) #NOTE: Error to be fixed in passThrough kernel
             # purposefully leave the error, fix by control packet in kernel
             use_lock(out_buffer_prod_lock, LockAction.Release, value=1)
             next_bd(block[5])
         with block[5]:
             use_lock(out_buffer_con_lock, LockAction.AcquireGreaterEqual, value=1)
-            dma_bd(out_buffer[0], offset=buffer_size, len=buffer_size, packet=(0,9))
+            dma_bd(out_buffer[0], offset=buffer_size, transfer_len=buffer_size, packet=(0,9))
             use_lock(out_buffer_prod_lock, LockAction.Release, value=1)
             next_bd(block[4])
         with block[6]:
             s2 = dma_start(DMAChannelDir.MM2S, 1, dest=block[7], chain=block[8])
         with block[7]:
             use_lock(CT2_control_out_con_lock, LockAction.AcquireGreaterEqual, value=1)
-            dma_bd(CT2_control_out_buffer[0], offset=0, len=2, packet=(0,13)) # for now as write?
+            dma_bd(CT2_control_out_buffer[0], offset=0, transfer_len=2, packet=(0,13)) # for now as write?
             use_lock(CT2_control_out_prod_lock, LockAction.Release, value=1)
             next_bd(block[7])
         with block[8]:
             s3 = dma_start(DMAChannelDir.S2MM, 1, dest=block[9], chain=block[10] )
         with block[9]:
             use_lock(CT2_control_in_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-            dma_bd(CT2_control_in_buffer[0], offset=0, len=1)
+            dma_bd(CT2_control_in_buffer[0], offset=0, transfer_len=1)
             use_lock(CT2_control_in_con_lock, LockAction.Release, value=1)
             next_bd(block[9])
         with block[10]:

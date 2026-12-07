@@ -1,1 +1,1 @@
-/home/shouyud/LinearStateSpaceCircuitSimulation/NPUproject/twoCTPerCircuit/../../cppReadCircuitDataLibrary/common_macro.hpp
+../../../cppReadCircuitDataLibrary/common_macro.hpp

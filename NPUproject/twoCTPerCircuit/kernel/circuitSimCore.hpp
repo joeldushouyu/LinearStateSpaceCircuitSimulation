@@ -1,1 +1,1 @@
-/home/shouyud/LinearStateSpaceCircuitSimulation/NPUproject/twoCTPerCircuit/../../cppReadCircuitDataLibrary/circuitSimCore.hpp
+../../../cppReadCircuitDataLibrary/circuitSimCore.hpp

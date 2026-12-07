@@ -4,7 +4,7 @@ import sys
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
 from aie.extras.context import mlir_mod_ctx
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 import math
 
 import numpy as np
@@ -14,7 +14,7 @@ from ml_dtypes import bfloat16
 from aie.extras.context import mlir_mod_ctx
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 
 import numpy as np
 import sys
@@ -22,7 +22,7 @@ import sys
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
 from aie.extras.context import mlir_mod_ctx
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 
 from aie.dialects import memref
 
@@ -30,11 +30,10 @@ from aie.dialects._aie_ops_gen import buffer as buffer_raw
 from aie.helpers.util import try_convert_np_type_to_mlir_type
 import numpy as np
 import sys
-import aie.utils.trace as trace_utils
-from aie.utils.trace import PortEvent
-from aie.utils.trace_events_enum import CoreEvent, MemEvent, ShimTileEvent, MemTileEvent
+from aie.utils.trace import configure_trace, start_trace
+from aie.utils.trace.events import PortEvent, CoreEvent, MemEvent
 from enum import IntEnum
-from aie.extras.dialects.ext.arith import constant, index_cast
+from aie.extras.dialects.arith import constant, index_cast
 
 from aie.ir import *
 from aie.ir import MemRefType, IndexType
@@ -59,30 +58,6 @@ from aie.dialects._aiex_ops_gen import _Dialect
 from aie._mlir_libs._mlir.ir import Block
 
 
-
-
-# Create a packet flow between source and destination tile ports.
-class packetflow_modify(PacketFlowOp):
-    """Specialize PacketFlowOp class constructor to take python integers"""
-
-    def __init__(
-        self,
-        pkt_id,
-        source,
-        source_port,
-        source_channel,
-        dest,
-        dest_port,
-        dest_channel,
-        priority_route=False,       
-        keep_pkt_header: bool | None = None,
-    ):
-        super().__init__(ID=pkt_id, keep_pkt_header=keep_pkt_header, priority_route=priority_route)
-        bb = Block.create_at_start(self.ports)
-        with InsertionPoint(bb):
-            src = PacketSourceOp(source, source_port, source_channel)
-            dest = PacketDestOp(dest, dest_port, dest_channel)      
-            end = EndOp()
 
 
 def custom_ceil(x, multiplier):
@@ -145,11 +120,10 @@ def single_mat_vect_mult():
 
    
         # Tile declarations
-        ShimTile_0 = tile(0,0)
-        ShimTile_0.attributes["controlled_id"] = generate_packet_attribute(0,SHIMTILE_0_CONTROL_ID)
+        ShimTile_0 = tile(0, 0, packet_type=0, packet_id=SHIMTILE_0_CONTROL_ID)
         ShimTile_1 = tile(1, 0)        
-        ComputeTile_0_2 = tile(0, 2,allocation_scheme="bank-aware") # round robin allocation bank allocation        
-        ComputeTile_0_3 = tile(0,3, allocation_scheme="bank-aware")
+        ComputeTile_0_2 = tile(0, 2) # round robin allocation bank allocation        
+        ComputeTile_0_3 = tile(0,3)
 
         control_packet_ty = np.ndarray[ (16,),dtype_npuint32  ]
         control_packet_CT_out = [
@@ -230,24 +204,24 @@ def single_mat_vect_mult():
             s0 = dma_start(DMAChannelDir.S2MM, 0, dest=block[1], chain=block[3])
             with block[1]:
                 use_lock(in_buffer_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(in_buffer[0], offset=0, len=buffer_size_of_in_ping_pong)
+                dma_bd(in_buffer[0], offset=0, transfer_len=buffer_size_of_in_ping_pong)
                 use_lock(in_buffer_con_lock, LockAction.Release, value=1)
                 next_bd(block[2])
             with block[2]:
                 use_lock(in_buffer_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(in_buffer[1], offset=0, len=buffer_size_of_in_ping_pong)
+                dma_bd(in_buffer[1], offset=0, transfer_len=buffer_size_of_in_ping_pong)
                 use_lock(in_buffer_con_lock, LockAction.Release, value=1)
                 next_bd(block[1])
             with block[3]:
                 s1= dma_start(DMAChannelDir.MM2S, 0, dest=block[4], chain=block[6])
             with block[4]:
                 use_lock(out_buffer_con_lock, action=LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(out_buffer[0],  offset=0, len=buffer_size_of_out_ping_pong, packet=(0,9))
+                dma_bd(out_buffer[0],  offset=0, transfer_len=buffer_size_of_out_ping_pong, packet=(0,9))
                 use_lock(out_buffer_prod_lock, LockAction.Release, value=1)
                 next_bd(block[5])
             with block[5]:
                 use_lock(out_buffer_con_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(out_buffer[1],   offset=0, len=buffer_size_of_out_ping_pong, packet=(0,9))                
+                dma_bd(out_buffer[1],   offset=0, transfer_len=buffer_size_of_out_ping_pong, packet=(0,9))                
                 use_lock(out_buffer_prod_lock, LockAction.Release, value=1)
                 next_bd(block[4])
             with block[6]:
@@ -257,26 +231,26 @@ def single_mat_vect_mult():
             # s0  = dma_start(DMAChannelDir.S2MM, 0, dest=block[1], chain=block[3])
             # with block[1]:
             #     use_lock(switch_diode_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-            #     dma_bd(switch_diode_buffer[0], offset=0, len=C1_DSW_buffer_size)
+            #     dma_bd(switch_diode_buffer[0], offset=0, transfer_len=C1_DSW_buffer_size)
             #     use_lock(switch_diode_con_lock, LockAction.Release, value=1)
             #     next_bd(block[2])
             # with block[2]:
             #     use_lock(A_B_C_D_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-            #     dma_bd( A_B_C_D_buffer[0], offset=0, len=A_B_C_D_buffer_size)
+            #     dma_bd( A_B_C_D_buffer[0], offset=0, transfer_len=A_B_C_D_buffer_size)
             #     use_lock(A_B_C_D_con_lock, LockAction.Release, value=1)
             #     next_bd(block[7]) # finished 
             # with block[3]:
             #     s1 = dma_start(DMAChannelDir.MM2S, 0, dest=block[4], chain=block[5])
             # with block[4]:
             #     use_lock(control_packet_CT_out_con_lock, LockAction.AcquireGreaterEqual, value=1)
-            #     dma_bd(control_packet_CT_out[0],offset=0, len=2, packet=(0, 8), bd_id=4 )# have CT to set the len of control packet message
+            #     dma_bd(control_packet_CT_out[0],offset=0, transfer_len=2, packet=(0, 8), bd_id=4 )# have CT to set the len of control packet message
             #     use_lock(control_packet_CT_out_prod_lock, LockAction.Release, value=1)
             #     next_bd(block[4])                
             # with block[5]:
             #     s2 = dma_start(DMAChannelDir.S2MM, 1, dest=block[6], chain=block[7] )
             # with block[6]:
             #     use_lock(control_packet_CT_in_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-            #     dma_bd(control_packet_CT_in[0], offset=0, len=1) # can also be change by CT
+            #     dma_bd(control_packet_CT_in[0], offset=0, transfer_len=1) # can also be change by CT
             #     use_lock(control_packet_CT_in_con_lock, LockAction.Release, value=1)
             #     next_bd(block[6])
             # with block[7]:
@@ -286,57 +260,57 @@ def single_mat_vect_mult():
             s0 =  dma_start(DMAChannelDir.MM2S, 0, dest=block[1], chain=block[2])
             with block[1]:
                 use_lock(control_packet_CT_out_con_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(control_packet_CT_out[0],offset=0, len=2, packet=(0, 8), bd_id=4 )# have CT to set the len of control packet message
+                dma_bd(control_packet_CT_out[0],offset=0, transfer_len=2, packet=(0, 8), bd_id=4 )# have CT to set the len of control packet message
                 use_lock(control_packet_CT_out_prod_lock, LockAction.Release, value=1)
                 next_bd(block[1])                
             with block[2]:
                 s1= dma_start(DMAChannelDir.S2MM, 1, dest=block[3], chain=block[4] )
             with block[3]:
                 use_lock(control_packet_CT_in_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(control_packet_CT_in[0], offset=0, len=1) # can also be change by CT
+                dma_bd(control_packet_CT_in[0], offset=0, transfer_len=1) # can also be change by CT
                 use_lock(control_packet_CT_in_con_lock, LockAction.Release, value=1)
                 next_bd(block[3])
             with block[4]:
                 s2  = dma_start(DMAChannelDir.S2MM, 0, dest=block[5], chain=block[12]) 
             with block[5]:
                 use_lock(C1_DSW_matrix_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(C1_DSW_matrix_buffer[0], offset=0, len = kernel_mat_v_size) # first transfer 16
+                dma_bd(C1_DSW_matrix_buffer[0], offset=0, transfer_len=kernel_mat_v_size) # first transfer 16
                 use_lock(C1_DSW_matrix_con_lock, LockAction.Release, value=1)
                 next_bd(block[6])
             with block[6]:
                 use_lock(C1_DSW_matrix_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(C1_DSW_matrix_buffer[0], offset=kernel_mat_v_size, len =C1_DSW_matrix_size-kernel_mat_v_size )
+                dma_bd(C1_DSW_matrix_buffer[0], offset=kernel_mat_v_size, transfer_len=C1_DSW_matrix_size-kernel_mat_v_size )
                 use_lock(C1_DSW_matrix_con_lock, LockAction.Release, value=1)
                 next_bd(block[7])
             with block[7]:
                 use_lock(AB_matrix_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(AB_matrix_buffer[0], offset=0, len=kernel_mat_v_size)
+                dma_bd(AB_matrix_buffer[0], offset=0, transfer_len=kernel_mat_v_size)
                 use_lock(AB_matrix_con_lock, LockAction.Release, value=1)
                 next_bd(block[8])
             with block[8]:
                 use_lock(CD_natural_matrix_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(CD_natural_impulse_matrix_buffer[0], offset=0, len=kernel_mat_v_size)
+                dma_bd(CD_natural_impulse_matrix_buffer[0], offset=0, transfer_len=kernel_mat_v_size)
                 use_lock(CD_natural_matrix_con_lock, LockAction.Release, value=1)
                 next_bd(block[9])
             with block[9]:
                 use_lock(AB_matrix_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(AB_matrix_buffer[0], offset=kernel_mat_v_size, len = AB_matrix_size - kernel_mat_v_size)
+                dma_bd(AB_matrix_buffer[0], offset=kernel_mat_v_size, transfer_len=AB_matrix_size - kernel_mat_v_size)
                 use_lock(AB_matrix_con_lock, LockAction.Release, value=1)
                 next_bd(block[10])                
             with block[10]:
                 use_lock(CD_natural_matrix_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(CD_natural_impulse_matrix_buffer[0], offset=kernel_mat_v_size, len= (CD_nat_or_imp_matrix_size)-kernel_mat_v_size)
+                dma_bd(CD_natural_impulse_matrix_buffer[0], offset=kernel_mat_v_size, transfer_len= (CD_nat_or_imp_matrix_size)-kernel_mat_v_size)
                 use_lock(CD_natural_matrix_con_lock, LockAction.Release, value=1)
                 next_bd(block[11])
             with block[11]:
                 use_lock(CD_impulse_matrix_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(CD_natural_impulse_matrix_buffer[0], offset=CD_nat_or_imp_matrix_size, len=CD_nat_or_imp_matrix_size)
+                dma_bd(CD_natural_impulse_matrix_buffer[0], offset=CD_nat_or_imp_matrix_size, transfer_len=CD_nat_or_imp_matrix_size)
                 use_lock(CD_impulse_matrix_con_lock, LockAction.Release, value=1)
                 next_bd(block[5])
             with block[12]:
                 EndOp()
                 
-        CT_0_3_main_func = external_func("CT_main", inputs=[
+        CT_0_3_main_func = external_func("CT_main", link_with="kernel1.o", inputs=[
             in_data_ty, out_data_ty,
             in_data_ty, out_data_ty,            
             np.int32, np.int32,
@@ -354,7 +328,7 @@ def single_mat_vect_mult():
             CD_natural_impulse_matrix_ty                                           
         ])
 
-        @core(ComputeTile_0_3, "kernel1.o", stack_size=stack_size_in_byte)
+        @core(ComputeTile_0_3, stack_size=stack_size_in_byte)
         def core_body():
             # for _ in range_(sys.maxsize):
             CT_0_3_main_func(
@@ -376,7 +350,7 @@ def single_mat_vect_mult():
             )
 
 
-        CT_0_2_main_func = external_func("CT_0_2_main", inputs=[
+        CT_0_2_main_func = external_func("CT_0_2_main", link_with="kernel2.o", inputs=[
             out_data_ty, out_data_ty,
             C_D_matrix_select_ty,
             np.int32, np.int32,
@@ -384,7 +358,7 @@ def single_mat_vect_mult():
             np.int32, np.int32,
             CD_natural_impulse_matrix_ty                             
         ] )
-        @core(ComputeTile_0_2, "kernel2.o", stack_size=stack_size_in_byte)
+        @core(ComputeTile_0_2, stack_size=stack_size_in_byte)
         def core_body():
             CT_0_2_main_func(
                 out_buffer[0],out_buffer[1],
@@ -401,41 +375,62 @@ def single_mat_vect_mult():
 
         
         if(trace_size > 0):
-            tiles_to_trace = [ComputeTile_0_3, ComputeTile_0_2, ComputeTile_0_3] #TODO: also shimtile?
-            trace_utils.configure_packet_tracing_flow(tiles_to_trace, ShimTile_1)
+            # Core and memory traces of both compute tiles. The trace flows and their
+            # packet ids are inserted by the compiler (-aie-insert-trace-flows); the
+            # trace buffer is appended as the 5th runtime-sequence argument.
+            configure_trace(
+                [ComputeTile_0_3, ComputeTile_0_2],
+                coretile_events=[
+                    CoreEvent.INSTR_EVENT_0,   # event0(): iteration phase markers
+                    CoreEvent.INSTR_EVENT_1,   # event1(): end of an iteration
+                    CoreEvent.INSTR_VECTOR,
+                    PortEvent(CoreEvent.PORT_RUNNING_0, WireBundle.DMA, 0, True),   # S2MM 0
+                    PortEvent(CoreEvent.PORT_RUNNING_1, WireBundle.DMA, 0, False),  # MM2S 0
+                    PortEvent(CoreEvent.PORT_RUNNING_2, WireBundle.DMA, 1, True),   # S2MM 1
+                    CoreEvent.LOCK_STALL,
+                    CoreEvent.STREAM_STALL,
+                ],
+                coremem_events=[
+                    MemEvent.CONFLICT_DM_BANK_0,
+                    MemEvent.CONFLICT_DM_BANK_1,
+                    MemEvent.CONFLICT_DM_BANK_2,
+                    MemEvent.CONFLICT_DM_BANK_3,
+                    MemEvent.CONFLICT_DM_BANK_4,
+                    MemEvent.CONFLICT_DM_BANK_5,
+                    MemEvent.CONFLICT_DM_BANK_6,
+                    MemEvent.CONFLICT_DM_BANK_7,
+                ],
+            )
 
         # leave first 6(0-5) packet id for tracing
         packetflow( 6, source=ShimTile_0, source_port=WireBundle.DMA, source_channel=0, 
-                   dest = ComputeTile_0_3, dest_port=WireBundle.DMA, dest_channel=0
+                   dests={"dest": ComputeTile_0_3, "port": WireBundle.DMA, "channel": 0}
                    )
         # Shimtile TilControl -> Computile_0_3
         packetflow(pkt_id=7, source=ShimTile_0, source_port=WireBundle.TileControl, source_channel=0,
-                   dest = ComputeTile_0_3, dest_port=WireBundle.DMA, dest_channel=1
+                   dests={"dest": ComputeTile_0_3, "port": WireBundle.DMA, "channel": 1}
                    )
         #CT_0_3 -> Shimtile Tilecontrol
-        packetflow_modify(pkt_id=8, source=ComputeTile_0_3, source_port=WireBundle.DMA, source_channel=0,
-                   dest=ShimTile_0, dest_port=WireBundle.TileControl, dest_channel=0,
+        packetflow(pkt_id=8, source=ComputeTile_0_3, source_port=WireBundle.DMA, source_channel=0,
+                   dests={"dest": ShimTile_0, "port": WireBundle.TileControl, "channel": 0},
                    priority_route = True
                    )
         # output ping-pong form CT_0_2
-        packetflow_modify(pkt_id=9, source=ComputeTile_0_2, source_port=WireBundle.DMA, source_channel=0,
-                    dest = ShimTile_0, dest_port= WireBundle.DMA, dest_channel=1,
+        packetflow(pkt_id=9, source=ComputeTile_0_2, source_port=WireBundle.DMA, source_channel=0,
+                    dests={"dest": ShimTile_0, "port": WireBundle.DMA, "channel": 1},
                    priority_route = True
                    ) 
         # only one should be sufficient for now?TODO, since we are compute Bound anyway 
         packetflow( 10, source=ShimTile_0, source_port=WireBundle.DMA, source_channel=1, 
-                   dest = ComputeTile_0_2, dest_port=WireBundle.DMA, dest_channel=0
+                   dests={"dest": ComputeTile_0_2, "port": WireBundle.DMA, "channel": 0}
                    )
         
-        memref.global_("in_SHM_CT_0_3_0", T.memref( matrix_size, T.f32() ), sym_visibility="public")            
-        memref.global_("in_SHM_CT_0_3_1", T.memref(data_flow_in_size, T.f32()), sym_visibility="public")
 
-        memref.global_("out_CT_0_2_SHM", T.memref( data_flow_out_size, T.f32()), sym_visibility="public" ) # result out
 
      
-        shim_dma_allocation("in_SHM_CT_0_3_0", DMAChannelDir.MM2S, 0, 0)        
-        shim_dma_allocation("out_CT_0_2_SHM", DMAChannelDir.S2MM, 1,0)
-        shim_dma_allocation("in_SHM_CT_0_3_1", DMAChannelDir.MM2S, 1, 0 )
+        shim_dma_allocation("in_SHM_CT_0_3_0", ShimTile_0, DMAChannelDir.MM2S, 0)        
+        shim_dma_allocation("out_CT_0_2_SHM", ShimTile_0, DMAChannelDir.S2MM, 1)
+        shim_dma_allocation("in_SHM_CT_0_3_1", ShimTile_0, DMAChannelDir.MM2S, 1)
 
         @runtime_sequence(np.ndarray[(matrix_size, ), dtype_in], np.ndarray[(matrix_size, ), dtype_out], np.ndarray[(data_flow_in_size,), dtype_in], np.ndarray[(data_flow_out_size,), dtype_out]  )
         def sequence(A,B, in_buf, out_buf):
@@ -447,53 +442,7 @@ def single_mat_vect_mult():
             # npu_maskwrite32(address=0x0000032008, column=0, row=3, value=122, mask=0x7F)
 
             if(trace_size > 0):
-                trace_utils.configure_packet_tracing_aie2(
-                    tiles_to_trace=tiles_to_trace,
-                    ddr_id=4,   # last in/out parameter(not just need to pass in host, did not define in sequence)
-                    shim =ShimTile_1,
-                    trace_size=trace_size//4, # beacuse have 2 tile to,
-                        coretile_events=[
-                        CoreEvent.INSTR_EVENT_0,
-                        CoreEvent.INSTR_EVENT_1,
-                        CoreEvent.INSTR_VECTOR,
-                        PortEvent(CoreEvent.PORT_RUNNING_0, 1, True),  # master(1)
-                        PortEvent(CoreEvent.PORT_RUNNING_1, 1, False),  # slave(1)
-                        PortEvent(CoreEvent.PORT_RUNNING_2, 7, False),  # slave(1)                        
-                        # CoreEvent.INSTR_CASCADE_PUT,
-                        # CoreEvent.INSTR_CASCADE_GET,
-                        # CoreEvent.INSTR_STORE,
-                        CoreEvent.INSTR_LOCK_RELEASE_REQ,
-                        CoreEvent.INSTR_LOCK_ACQUIRE_REQ
-                        # CoreEvent.STREAM_STALL,
-                        # CoreEvent.TIMER_SYNC,
-                        # CoreEvent.TIMER_VALUE_REACHED,
-                        # CoreEvent.BROADCAST_15,
-                        # CoreEvent.PROCESSOR_BUS_ERROR,
-                        # CoreEvent.DM_ACCESS_TO_UNAVAILABLE,
-                        # CoreEvent.PM_ADDRESS_OUT_OF_RANGE,
-                        # CoreEvent.DM_ADDRESS_OUT_OF_RANGE
-                    ],
-                    coremem_events=[
-                            MemEvent.CONFLICT_DM_BANK_0,
-                            MemEvent.CONFLICT_DM_BANK_1,
-                            MemEvent.CONFLICT_DM_BANK_2,
-                            MemEvent.CONFLICT_DM_BANK_3,
-                            MemEvent.CONFLICT_DM_BANK_4,
-                            MemEvent.CONFLICT_DM_BANK_5,
-                            MemEvent.CONFLICT_DM_BANK_6,
-                            MemEvent.CONFLICT_DM_BANK_7,
-                    ],         
-                   shimtile_events=[
-                        ShimTileEvent.DMA_MM2S_0_START_TASK,
-                        ShimTileEvent.DMA_MM2S_0_FINISHED_BD,
-                        ShimTileEvent.DMA_MM2S_0_MEMORY_STARVATION,
-                        ShimTileEvent.DMA_MM2S_0_STREAM_BACKPRESSURE,
-                        ShimTileEvent.DMA_MM2S_0_FINISHED_TASK,
-                        ShimTileEvent.DMA_MM2S_ERROR,
-                        ShimTileEvent.CONTROL_PKT_ERROR
-   
-                    ],                                      
-                )
+                start_trace(trace_size=trace_size, egress_shim_col=1)
             # changes 
             # MM2S 0 sending input iteration data only
             

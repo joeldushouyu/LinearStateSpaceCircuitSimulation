@@ -22,12 +22,14 @@ NPU_UTILS_DEPS = $(NPU_UTILS_OBJS:.o=.d)
 NPU_INSTR_UTILS_DEPS = $(NPU_INSTR_UTILS_OBJS:.o=.d)
 VERBOSE := 0
 
-CXX := g++-13
+# Host compiler and XRT install (setup.sh of XRT exports XILINX_XRT)
+CXX := $(or $(HOST_CXX),g++)
+XRT_DIR ?= $(or $(XILINX_XRT),/opt/xilinx/xrt)
 ifeq ($(DEVICE),npu1)
 	CXXFLAGS += -c
 	CXXFLAGS += -std=c++23
 	CXXFLAGS += -ggdb
-	CXXFLAGS += -I/opt/xilinx/xrt/include
+	CXXFLAGS += -I${XRT_DIR}/include -I${XRT_DIR}/include/xrt
 	CXXFLAGS += -I/usr/include/boost
 	CXXFLAGS += -I${HOME_DIR}/host
 	CXXFLAGS += -I${HOME_DIR}/common
@@ -35,23 +37,23 @@ ifeq ($(DEVICE),npu1)
 	CXXFLAGS += -DVERBOSE=$(VERBOSE)
 
 	LDFLAGS += -lm
-	LDFLAGS += -L/opt/xilinx/xrt/lib
-	LDFLAGS += -Wl,-rpath,/opt/xilinx/xrt/lib
+	LDFLAGS += -L${XRT_DIR}/lib
+	LDFLAGS += -Wl,-rpath,${XRT_DIR}/lib
 	LDFLAGS += -lxrt_coreutil
 	LDFLAGS += -lboost_program_options -lboost_filesystem
 else ifeq ($(DEVICE),npu2)
 	CXXFLAGS += -c
 	CXXFLAGS += -std=c++23
 	CXXFLAGS += -ggdb
-	CXXFLAGS += -I/opt/xilinx/xrt/include
+	CXXFLAGS += -I${XRT_DIR}/include -I${XRT_DIR}/include/xrt
 	CXXFLAGS += -I/usr/include/boost
 	CXXFLAGS += -I${HOME_DIR}/host
 	CXXFLAGS += -I${HOME_DIR}/common
 	CXXFLAGS += -MMD -MP
 	CXXFLAGS += -DVERBOSE=$(VERBOSE)
 	LDFLAGS += -lm
-	LDFLAGS += -L/opt/xilinx/xrt/lib
-	LDFLAGS += -Wl,-rpath,/opt/xilinx/xrt/lib
+	LDFLAGS += -L${XRT_DIR}/lib
+	LDFLAGS += -Wl,-rpath,${XRT_DIR}/lib
 	LDFLAGS += -lxrt_coreutil
 	LDFLAGS += -lboost_program_options -lboost_filesystem
 endif

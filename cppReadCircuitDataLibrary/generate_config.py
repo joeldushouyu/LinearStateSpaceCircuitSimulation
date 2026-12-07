@@ -223,7 +223,7 @@ def main_single_CT(json_config_file:str, output_json_file:str, output_header_fil
     buffer_size_of_C1_DSW_mat_res = common_conf.C1_DSW_row  
     buffer_size_of_A_B_C_D_mat_res =common_conf.ABCD_rows  
     
-    stack_size = 1024 # default value
+    stack_size = 1536 # base margin; aiecc measures the real need and fails the build if this is too small
     stack_size += (buffer_size_of_cur_X_U +buffer_size_of_C1_DSW_mat_res  + buffer_size_of_A_B_C_D_mat_res )*4 # 4 byte for float
 
     # note: because load 16 float at a time for vector instruction, need to ensure the address are aligned to 64byte(4*16)
@@ -277,7 +277,7 @@ def main_two_CT_no_conflict(json_config_file:str, output_json_file:str, output_h
     buffer_size_of_C1_DSW_mat_res = common_conf.C1_DSW_row  
     buffer_size_of_A_B_C_D_mat_res =common_conf.ABCD_rows  
     
-    stack_size = 1024 # default value
+    stack_size = 1536 # base margin; aiecc measures the real need and fails the build if this is too small
     stack_size += (buffer_size_of_cur_X_U +buffer_size_of_C1_DSW_mat_res  + buffer_size_of_A_B_C_D_mat_res )*4 # 4 byte for float
 
     # note: because load 16 float at a time for vector instruction, need to ensure the address are aligned to 64byte(4*16)
@@ -386,7 +386,7 @@ def main_single_CT_memory_overside(json_config_file:str, output_json_file:str, o
     buffer_of_control_command_out = 3*4# control packet_out
     buffer_of_contro_command_result = 1*4 # control packet_in
 
-    stack_size = 1024 # default value
+    stack_size = 1536 # base margin; aiecc measures the real need and fails the build if this is too small
     stack_size += (buffer_size_of_cur_X_U +buffer_size_of_C1_DSW_mat_res  + buffer_size_of_A_B_C_D_mat_res )*4 # 4 byte for float
 
     iter_matrixes_byte_len = num_iteration_mat_on_CT*((common_conf.ABCD_mat_size + common_conf.C1_DSW_mat_size)*4   )

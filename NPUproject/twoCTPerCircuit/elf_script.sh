@@ -1,1 +1,1 @@
-/home/shouyud/PROJECT/mlir-aie/ironenv/lib/python3.12/site-packages/llvm-aie/bin/llvm-readelf  --program-headers --section-headers --symbols --stackmap  --stack-sizes -e ./build/bitstream/from_iron/core_0_2.elf 
+${PEANO_INSTALL_DIR:?source NPUproject/env_setup.sh first}/bin/llvm-readelf  --program-headers --section-headers --symbols --stackmap  --stack-sizes -e ./build/bitstream/from_iron/core_0_2.elf 

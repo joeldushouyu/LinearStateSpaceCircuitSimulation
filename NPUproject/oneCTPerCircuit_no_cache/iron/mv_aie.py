@@ -5,7 +5,7 @@ import sys
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
 from aie.extras.context import mlir_mod_ctx
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 import math
 
 import numpy as np
@@ -15,7 +15,7 @@ from ml_dtypes import bfloat16
 from aie.extras.context import mlir_mod_ctx
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 
 import numpy as np
 import sys
@@ -23,7 +23,7 @@ import sys
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
 from aie.extras.context import mlir_mod_ctx
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 
 from aie.dialects import memref
 
@@ -35,7 +35,7 @@ import aie.utils.trace as trace_utils
 from aie.utils.trace import PortEvent
 from aie.utils.trace_events_enum import CoreEvent, MemEvent, ShimTileEvent, MemTileEvent
 from enum import IntEnum
-from aie.extras.dialects.ext.arith import constant, index_cast
+from aie.extras.dialects.arith import constant, index_cast
 
 from aie.ir import *
 from aie.ir import MemRefType, IndexType
@@ -148,8 +148,8 @@ def single_mat_vect_mult():
         ShimTile_0 = tile(0,0)
         ShimTile_1 = tile(1, 0)
         # ComputeTile_0_2 = tile(0,2)        
-        # ComputeTile_0_2 = tile(0,2, allocation_scheme="bank-aware")        
-        ComputeTile_0_2 = tile(0,2, allocation_scheme="basic-sequential")
+        # ComputeTile_0_2 = tile(0,2)        
+        ComputeTile_0_2 = tile(0,2)
 
         in_data_ty = np.ndarray[ (buffer_size_of_in_ping_pong*2, ), dtype_in]
         out_data_ty = np.ndarray[ (buffer_size_of_out_ping_pong*2, ), dtype_out]
@@ -248,21 +248,21 @@ def single_mat_vect_mult():
             s0 = dma_start(DMAChannelDir.S2MM, 0, dest=block[1], chain=block[2])
             with block[1]:
                 use_lock(s2mm_prod_lock,action=LockAction.AcquireGreaterEqual, value=1 )
-                dma_bd(in_buffer[0], offset=0, len=in0_size_for_input_buffer)  # first half of input buffer through dma 0
+                dma_bd(in_buffer[0], offset=0, transfer_len=in0_size_for_input_buffer)  # first half of input buffer through dma 0
                 use_lock(s2mm_con_lock, LockAction.Release, value=1)
                 next_bd(block[1])
             with block[2]:
                 s1 = dma_start(DMAChannelDir.S2MM, 1, dest=block[3], chain=block[4])
             with block[3]:
                 use_lock(s2mm_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(in_buffer[0], offset=in0_size_for_input_buffer, len=in1_size_for_input_buffer)
+                dma_bd(in_buffer[0], offset=in0_size_for_input_buffer, transfer_len=in1_size_for_input_buffer)
                 use_lock(s2mm_con_lock, LockAction.Release, value=1)
                 next_bd(block[3])
             with block[4]:
                 s2 = dma_start(DMAChannelDir.MM2S, 0, dest=block[5], chain=block[7]) # regular ping-pong for output buffer
             with block[5]:
                 use_lock(out_buffer_con_lock, LockAction.AcquireGreaterEqual, value=1)
-                dma_bd(out_buffer[0], offset=0,  len=buffer_size_of_out_ping_pong, packet=(0,7))
+                dma_bd(out_buffer[0], offset=0,  transfer_len=buffer_size_of_out_ping_pong, packet=(0,7))
                 use_lock(out_buffer_prod_lock, LockAction.Release, value=1)
                 next_bd(block[6])
             with block[6]:
@@ -274,7 +274,7 @@ def single_mat_vect_mult():
             #     s3 = dma_start(DMAChannelDir.MM2S, 1, dest=block[8], chain=block[9]) # control packet out 
             # with block[8]:
             #     use_lock(control_packet_command_out_prod_lock, LockAction.AcquireGreaterEqual, value=1)
-            #     dma_bd(control_packet_command_out_buffer[0], offset=0, len=3, packet=(0,9)) #TODO: change offset to 1 for read operation???
+            #     dma_bd(control_packet_command_out_buffer[0], offset=0, transfer_len=3, packet=(0,9)) #TODO: change offset to 1 for read operation???
             #     use_lock(control_packet_command_out_con_lock, LockAction.Release, value=1)
             #     next_bd(block[8])
             # with block[9]:
@@ -323,23 +323,23 @@ def single_mat_vect_mult():
 
         # leave first 6(0-5) packet id for tracing
         packetflow( 6, source=ShimTile_0, source_port=WireBundle.DMA, source_channel=0, 
-                   dest = ComputeTile_0_2, dest_port=WireBundle.DMA, dest_channel=0
+                   dests={"dest": ComputeTile_0_2, "port": WireBundle.DMA, "channel": 0}
                    )
         
         packetflow(7, source=ComputeTile_0_2, source_port=WireBundle.DMA, source_channel=0,
-                    dest = ShimTile_0, dest_port= WireBundle.DMA, dest_channel=0
+                    dests={"dest": ShimTile_0, "port": WireBundle.DMA, "channel": 0}
                    ) 
         
         packetflow(8, source=ShimTile_0, source_port=WireBundle.DMA, source_channel=1,
-                   dest=ComputeTile_0_2, dest_port=WireBundle.DMA, dest_channel=1
+                   dests={"dest": ComputeTile_0_2, "port": WireBundle.DMA, "channel": 1}
                    )
         # packet 9 CT_dma1 to shimtile_control
         packetflow(pkt_id=9, source=ComputeTile_0_2, source_port=WireBundle.DMA, source_channel=1,
-                   dest= ShimTile_0, dest_port=WireBundle.TileControl, dest_channel= 0 
+                   dests={"dest": ShimTile_0, "port": WireBundle.TileControl, "channel": 0} 
                    )
         # packet 10 shimtile_control to CT DMA
         packetflow(pkt_id=10, source=ShimTile_0, source_port=WireBundle.TileControl, source_channel=0,
-                   dest=ComputeTile_0_2, dest_port=WireBundle.DMA, dest_channel= 0   # for now
+                   dests={"dest": ComputeTile_0_2, "port": WireBundle.DMA, "channel": 0}   # for now
                    )
         
         

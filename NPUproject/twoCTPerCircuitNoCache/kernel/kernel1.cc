@@ -247,12 +247,15 @@ void iteration_core(float *in, float*out, aie::vector<float, 16> *x_u_cur,
         // write externalSwitchDiodeState_buf,
         // write external_switch_toggled_buf
         // write diode_change_buf
-        *C_D_matrix_select_buffer = externalSwitchDiodeState;
+        // volatile: the selector must be in memory before x_u_cur goes down the
+        // cascade, because CT_0_2 reads it right after the cascade read
+        volatile uint32_t *select = C_D_matrix_select_buffer;
+        select[0] = externalSwitchDiodeState;
         // Always use both the impulse and the non-impulse output block: the
         // "impulse" block is the finite C1*E*xdot term and belongs to the output at
         // every step (corrected formulation, thesis eq. 4.33).
         (void)diode_change;
-        *(C_D_matrix_select_buffer+1) = 1;
+        select[1] = 1;
 
         for(uint32_t i = 0; i < Vector_SIZE_OF_X_U_CUR; i++){
 

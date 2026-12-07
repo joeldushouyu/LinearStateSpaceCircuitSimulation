@@ -5,3 +5,17 @@ test.txt
 *.pyc
 .vscode/
 **/**.o
+ironenv/
+# NPU build and run outputs
+NPUproject/*/build/
+NPUproject/*/run.exe
+NPUproject/*/npuSim.csv
+NPUproject/*/trace.txt
+NPUproject/*/out.log
+# generated per circuit by the config_*.sh scripts
+cppReadCircuitDataLibrary/hdf5_reader
+cppReadCircuitDataLibrary/config.json
+cppReadCircuitDataLibrary/final_config.json
+cppReadCircuitDataLibrary/circuitConfig.hpp
+cppReadCircuitDataLibrary/npuSim.csv
+cppReadCircuitDataLibrary/hostSim.csv

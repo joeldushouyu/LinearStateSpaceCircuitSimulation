@@ -28,13 +28,16 @@ void passThroughFunc(float *data_in, float *data_out, uint32_t len) {
 // (normalised) impulse rows and get IMPULSE_REL_TOL * sum|[x; u]| (see
 // circuitSimCore.hpp); the natural and prediction lanes get 0. The padding lanes
 // of x_u_cur are zero, so summing whole vectors is exact.
-inline aie::vector<float, 16> impulse_threshold(const aie::vector<float, 16> *x_u_cur){
+inline float impulse_tolerance(const aie::vector<float, 16> *x_u_cur){
     aie::vector<float, 16> abs_sum = aie::abs(x_u_cur[0]);
     AIE_LOOP_UNROLL_FULL
     for(uint32_t i = 1; i < Vector_SIZE_OF_X_U_CUR; i++){
         abs_sum = aie::add(abs_sum, aie::abs(x_u_cur[i]));
     }
-    const float tol = IMPULSE_REL_TOL * aie::reduce_add(abs_sum);
+    return IMPULSE_REL_TOL * aie::reduce_add(abs_sum);
+}
+// +-tol on the impulse lanes (0-4), 0 on the others
+inline aie::vector<float, 16> impulse_threshold(const float tol){
     return aie::select(aie::zeros<float, 16>(), aie::broadcast<float, 16>(tol),
                        aie::mask<16>::from_uint32(0x1Fu));
 }
@@ -229,8 +232,9 @@ template<uint32_t C1_RES_MASK_LEN>
 void mult_with_C1_DSW(float *C1_DSW_mat, aie::vector<float, 16> *x_u_cur, uint32_t* c1_res_mask, 
     float*out // for debug
 ){
-    const aie::vector<float, 16> impulse_thr_pos = impulse_threshold(x_u_cur);
-    const aie::vector<float, 16> impulse_thr_neg = aie::neg(impulse_thr_pos);
+    const float impulse_tol = impulse_tolerance(x_u_cur);
+    const aie::vector<float, 16> impulse_thr_pos = impulse_threshold(impulse_tol);
+    const aie::vector<float, 16> impulse_thr_neg = impulse_threshold(-impulse_tol);
 
     static_assert(C1_RES_MASK_LEN == 6); // 6 uint32 if assume only 32 switch/diode
     
@@ -284,8 +288,9 @@ void mult_with_C1_DSW_lock_aware(float *C1_DSW_mat, aie::vector<float, 16> *x_u_
     const uint32_t prod_lock,
     const uint32_t con_lock
 ){
-    const aie::vector<float, 16> impulse_thr_pos = impulse_threshold(x_u_cur);
-    const aie::vector<float, 16> impulse_thr_neg = aie::neg(impulse_thr_pos);
+    const float impulse_tol = impulse_tolerance(x_u_cur);
+    const aie::vector<float, 16> impulse_thr_pos = impulse_threshold(impulse_tol);
+    const aie::vector<float, 16> impulse_thr_neg = impulse_threshold(-impulse_tol);
 
 
     
@@ -376,8 +381,9 @@ template<uint32_t C1_RES_MASK_LEN>
 void mult_with_C1_DSW_FULLY_UNROLL(float *C1_DSW_mat, aie::vector<float, 16> *x_u_cur, uint32_t* c1_res_mask, 
     float*out // for debug
 ){
-    const aie::vector<float, 16> impulse_thr_pos = impulse_threshold(x_u_cur);
-    const aie::vector<float, 16> impulse_thr_neg = aie::neg(impulse_thr_pos);
+    const float impulse_tol = impulse_tolerance(x_u_cur);
+    const aie::vector<float, 16> impulse_thr_pos = impulse_threshold(impulse_tol);
+    const aie::vector<float, 16> impulse_thr_neg = impulse_threshold(-impulse_tol);
 
     static_assert(C1_RES_MASK_LEN == 6); // 6 uint32 if assume only 32 switch/diode
     

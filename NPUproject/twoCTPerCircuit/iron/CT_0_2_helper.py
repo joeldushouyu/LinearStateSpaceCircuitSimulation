@@ -4,7 +4,7 @@ import sys
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
 from aie.extras.context import mlir_mod_ctx
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 import math
 
 import numpy as np
@@ -14,7 +14,7 @@ from ml_dtypes import bfloat16
 from aie.extras.context import mlir_mod_ctx
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 
 import numpy as np
 import sys
@@ -22,13 +22,12 @@ import sys
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
 from aie.extras.context import mlir_mod_ctx
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 
 from aie.dialects import memref
 #given a 512x512 matrix size and 512x`1 vector
 from aie.dialects._aie_ops_gen import buffer as buffer_raw
 from aie.helpers.util import try_convert_np_type_to_mlir_type
-from custom_npu_dma_memcpy import generate_packet_attribute
 
         
 # def with_block_unroll(block, chain):
@@ -36,7 +35,7 @@ from custom_npu_dma_memcpy import generate_packet_attribute
 #         with block[idx]:
 #             for p_lock in prod_locks:
 #                 use_lock(p_lock, LockAction.AcquireGreaterEqual, value=1)
-#             dma_bd( buf, offset=off, len=len) # only allow one dma_buffers in each with block
+#             dma_bd( buf, offset=off, transfer_len=len) # only allow one dma_buffers in each with block
 #             for c_lock in con_locks:
 #                 use_lock(c_lock, LockAction.Release, value=1)
 #             next_bd(block[nxt_idx])
@@ -48,7 +47,7 @@ from custom_npu_dma_memcpy import generate_packet_attribute
 #             for p_lock in prod_locks:
 #                 use_lock(p_lock, LockAction.AcquireGreaterEqual, value=1)
 #             # dma_bd_packet(packet_id=3, packet_type=0)
-#             dma_bd( buf, offset=off, len=len, packet=generate_packet_attribute(packet_id=3, packet_type=0)) # only allow one dma_buffers in each with block
+#             dma_bd( buf, offset=off, transfer_len=len, packet=generate_packet_attribute(packet_id=3, packet_type=0)) # only allow one dma_buffers in each with block
 #             for c_lock in con_locks:
 #                 use_lock(c_lock, LockAction.Release, value=1)
 #             next_bd(block[nxt_idx])
@@ -60,8 +59,8 @@ def with_block_unroll_with_optional_packet_header(block, chain):
         with block[idx]:
             for p_lock in prod_locks:
                 use_lock(p_lock, LockAction.AcquireGreaterEqual, value=1)
-            packet = None if packet_id_type == []  else generate_packet_attribute(packet_id=packet_id_type[0], packet_type=packet_id_type[1] )
-            dma_bd( buf, offset=off, len=len, packet=packet) # only allow one dma_buffers in each with block
+            packet = None if packet_id_type == [] else (packet_id_type[1], packet_id_type[0])  # (pkt_type, pkt_id)
+            dma_bd( buf, offset=off, transfer_len=len, packet=packet) # only allow one dma_buffers in each with block
             for c_lock in con_locks:
                 use_lock(c_lock, LockAction.Release, value=1)
             next_bd(block[nxt_idx])

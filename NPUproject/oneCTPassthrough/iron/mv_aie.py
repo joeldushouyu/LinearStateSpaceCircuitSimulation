@@ -5,7 +5,7 @@ import sys
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
 from aie.extras.context import mlir_mod_ctx
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 import math
 
 import numpy as np
@@ -15,7 +15,7 @@ from ml_dtypes import bfloat16
 from aie.extras.context import mlir_mod_ctx
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 
 import numpy as np
 import sys
@@ -23,7 +23,7 @@ import sys
 from aie.dialects.aie import *
 from aie.dialects.aiex import *
 from aie.extras.context import mlir_mod_ctx
-from aie.helpers.dialects.ext.scf import _for as range_
+from aie.iron.controlflow import range_
 
 from aie.dialects import memref
 
@@ -35,7 +35,7 @@ import aie.utils.trace as trace_utils
 from aie.utils.trace import PortEvent
 from aie.utils.trace_events_enum import CoreEvent, MemEvent, ShimTileEvent, MemTileEvent
 from enum import IntEnum
-from aie.extras.dialects.ext.arith import constant, index_cast
+from aie.extras.dialects.arith import constant, index_cast
 
 from aie.ir import *
 from aie.ir import MemRefType, IndexType
@@ -129,18 +129,18 @@ def single_mat_vect_mult():
 
         # leave first 6(0-5) packet id for tracing
         packetflow( 6, source=ShimTile_0, source_port=WireBundle.DMA, source_channel=0, 
-                   dest = ComputeTile_0_2, dest_port=WireBundle.DMA, dest_channel=0
+                   dests={"dest": ComputeTile_0_2, "port": WireBundle.DMA, "channel": 0}
                    )
 
         packetflow(9, source=ComputeTile_0_2, source_port=WireBundle.DMA, source_channel=0,
-                    dest = ShimTile_0, dest_port= WireBundle.DMA, dest_channel=1
+                    dests={"dest": ShimTile_0, "port": WireBundle.DMA, "channel": 1}
                    ) 
         # path for control packet 
         packetflow(13, source=ComputeTile_0_2, source_port=WireBundle.DMA , source_channel=1,
-                   dest=ShimTile_0, dest_port=WireBundle.TileControl, dest_channel=0
+                   dests={"dest": ShimTile_0, "port": WireBundle.TileControl, "channel": 0}
                    )
         packetflow(14, ShimTile_0, source_port=WireBundle.TileControl, source_channel=0,
-                   dest=ComputeTile_0_2, dest_port=WireBundle.DMA, dest_channel=1
+                   dests={"dest": ComputeTile_0_2, "port": WireBundle.DMA, "channel": 1}
                    )
         
         memref.global_("in_SHM_CT_0_2_0", T.memref( total_size, T.f32() ), sym_visibility="public")            

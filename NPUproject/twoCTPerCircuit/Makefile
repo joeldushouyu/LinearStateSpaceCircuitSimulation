@@ -5,9 +5,10 @@
 #
 # Copyright (C) 2024, Advanced Micro Devices, Inc.
 # Modified by Alfred
-MlirDIR ?= $(or $(Mlir_DIR),/home/shouyud/PROJECT/mlir-aie)
+# mlir-aie source checkout (only used by the trace targets)
+MlirDIR ?= $(or $(Mlir_DIR),$(MLIR_AIE_DIR),$(HOME)/mlir-aie)
 
-TemplateRepoDir ?= $(or $(TEMPLATE_REPO_DIR),/home/shouyud/LinearStateSpaceCircuitSimulation/Template)
+TemplateRepoDir := $(or $(TemplateRepoDir),$(TEMPLATE_REPO_DIR),$(abspath $(dir $(realpath $(firstword $(MAKEFILE_LIST))))../../Template))
 TemplaeHostDir := $(TemplateRepoDir)/host
 
 # create a dynamic link of /common folder, 
@@ -99,7 +100,7 @@ SRC_TEST = test.cpp kernel/circuitSimulation.cc
 
 
 .PHONY: run all kernel link bitstream host clean instructions route
-all: config_stage ${XCLBIN_TARGET} ${INSTS_TARGET} ${HOST_C_TARGET}
+all: config_stage ${XCLBIN_TARGETS} ${INSTS_TARGETS} ${HOST_C_TARGET}
 
 
 
@@ -140,17 +141,17 @@ clean_config:
 config_stage:
 	${clean}
 	${clean_config}
-	ln -sf ${CPP_REFERENCE_DIR}/final_config.json ./iron/final_config.json
-	ln -sf ${PYTHO_DIR}/Metadata_half_bridge_llc_2.h5         ./Metadata_half_bridge_llc_2.h5
-	ln -sf ${PYTHO_DIR}/Metadata_half_bridge_llc_0.4.h5        ./Metadata_half_bridge_llc_0.4.h5
-	ln -sf ${PYTHO_DIR}/Metadata_half_bridge_llc_0.04.h5       ./Metadata_half_bridge_llc_0.04.h5
-	ln -sf ${PYTHO_DIR}/Metadata_half_bridge_llc_0.004.h5      ./Metadata_half_bridge_llc_0.004.h5   
-	ln -sf ${CPP_REFERENCE_DIR}/circuitConfig.hpp  ./host/circuitConfig.hpp
-	ln -sf ${CPP_REFERENCE_DIR}/circuitConfig.hpp  ./kernel/circuitConfig.hpp
-	for f in ${CPP_FILES_TO_COPY}; do ln -sf $$f ./host/; done
-	for f in ${CPP_REFERENCE_DIR}/*.hpp; do ln -sf $$f ./host/; done
-	ln -sf  ${CPP_REFERENCE_DIR}/circuitSimCore.hpp ./kernel/circuitSimCore.hpp
-	ln -sf ${CPP_REFERENCE_DIR}/common_macro.hpp ./kernel/common_macro.hpp
+	ln -sfr ${CPP_REFERENCE_DIR}/final_config.json ./iron/final_config.json
+	ln -sfr ${PYTHO_DIR}/Metadata_half_bridge_llc_2.h5         ./Metadata_half_bridge_llc_2.h5
+	ln -sfr ${PYTHO_DIR}/Metadata_half_bridge_llc_0.4.h5        ./Metadata_half_bridge_llc_0.4.h5
+	ln -sfr ${PYTHO_DIR}/Metadata_half_bridge_llc_0.04.h5       ./Metadata_half_bridge_llc_0.04.h5
+	ln -sfr ${PYTHO_DIR}/Metadata_half_bridge_llc_0.004.h5      ./Metadata_half_bridge_llc_0.004.h5   
+	ln -sfr ${CPP_REFERENCE_DIR}/circuitConfig.hpp  ./host/circuitConfig.hpp
+	ln -sfr ${CPP_REFERENCE_DIR}/circuitConfig.hpp  ./kernel/circuitConfig.hpp
+	for f in ${CPP_FILES_TO_COPY}; do ln -sfr $$f ./host/; done
+	for f in ${CPP_REFERENCE_DIR}/*.hpp; do ln -sfr $$f ./host/; done
+	ln -sfr  ${CPP_REFERENCE_DIR}/circuitSimCore.hpp ./kernel/circuitSimCore.hpp
+	ln -sfr ${CPP_REFERENCE_DIR}/common_macro.hpp ./kernel/common_macro.hpp
 
 
 

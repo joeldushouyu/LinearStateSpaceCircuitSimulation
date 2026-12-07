@@ -49,13 +49,17 @@ void iterationOutput(
             aie::accum<accfloat, 16> vec2 = get_scd_v16accfloat(1);
             x_u_cur[i] =  vec2.template to_vector<float>();
         }
-        uint32_t externalSwitchDiodeState = *C_D_matrix_select_buffer;
+        // volatile: this read must happen after the cascade read above; CT_0_3
+        // writes the selector before it sends x_u_cur
+        volatile uint32_t *select = C_D_matrix_select_buffer;
+        uint32_t externalSwitchDiodeState = select[0];
+        const bool use_impulse_block = (select[1] == 1);
 
 
         event0();
         float *ABCD_ptr = retrieveMatrixOFfsetBaseOnState(externalSwitchDiodeState,A_B_C_D_MATRIX_SIZE  ,ABCD_buffer);
 
-        if(*(C_D_matrix_select_buffer+1) == 1){
+        if(use_impulse_block){
             // mult_with_C_D_aligned_nonimpulse_and_impulse<(
             //     ABCD_ptr  +(STATE_SIZE+U_SIZE)*STATE_SIZE_CEIL_TO_16,
             //     x_u_cur,

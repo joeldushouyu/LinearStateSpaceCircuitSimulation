@@ -5,9 +5,10 @@
 #
 # Copyright (C) 2024, Advanced Micro Devices, Inc.
 # Modified by Alfred
-MlirDIR ?= $(or $(Mlir_DIR),/home/shouyud/PROJECT/mlir-aie)
+# mlir-aie source checkout (only used by the trace targets)
+MlirDIR ?= $(or $(Mlir_DIR),$(MLIR_AIE_DIR),$(HOME)/mlir-aie)
 
-TemplateRepoDir ?= $(or $(TEMPLATE_REPO_DIR),/home/shouyud/LinearStateSpaceCircuitSimulation/Template)
+TemplateRepoDir := $(or $(TemplateRepoDir),$(TEMPLATE_REPO_DIR),$(abspath $(dir $(realpath $(firstword $(MAKEFILE_LIST))))../../Template))
 TemplaeHostDir := $(TemplateRepoDir)/host
 
 # # # create a dynamic link of /common folder, 
@@ -99,7 +100,7 @@ SRC_TEST = test.cpp kernel/circuitSimulation.cc
 
 
 .PHONY: run all kernel link bitstream host clean instructions route
-all: config_stage ${XCLBIN_TARGET} ${INSTS_TARGET} ${HOST_C_TARGET}
+all: config_stage ${XCLBIN_TARGETS} ${INSTS_TARGETS} ${HOST_C_TARGET}
 
 
 
