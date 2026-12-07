@@ -1,0 +1,205 @@
+
+\chapter{Background}
+
+
+
+
+\section{HIL Algorithm for Power Electronics Simulation}
+Real-time simulation of power electronic circuits is a significant challenge,
+especially when aiming to accurately model high-frequency switching converters.
+To effectively capture the rapid switching dynamics, a sufficient oversampling
+factor $\kappa = \frac{T_s}{T}$ is required, where $T_s$ denotes the switching
+period and $T$ the simulation time step~\cite{DspaceHIL9570187}. For
+Hardware-in-the-Loop (HIL) simulation, an oversampling factor of 20 or greater
+is typically recommended~\cite{OversampleFactorRequire2182021}. For instance,
+if the switching frequency $f_s$ is $100\,\text{kHz}$, the simulation step $T$
+must be $\leq 500\,\text{ns}$.
+
+\subsection{Switch Modeling}
+While various linear switch modeling exists, such as the resistive switch model \cite{Champagne1271316}, or the
+inductive-capacitive swithc model \cite{Pejovic318904}, for representing the semiconductor devices. 
+While their advantage requires only a single set of system matrix, but the representation cause high eigen-values
+and stiff system, which requires very small time step to maintain stability, thus is not suitable for real-time simulation.
+
+In the state-space approach, every semiconductor is replaced by a short circuit in on-state or by an open-circuit in off-state\cite{DspaceHIL9570187,Massarini921362,PLECSAlgorithm794588,TyphoonHil9628306}.
+After the semiconductor are replaced according to their switch-state, only linear devices remain. 
+Then, based on the circuit topology, a set of system matrices $(A_{\alpha}, B_{\alpha})$ can be generated for each unique switch state combination $\alpha$.
+This approach allows the system to be represented as a sequence of linear time-invariant (LTI) systems,
+ which can be efficiently solved using linear state-space iteration on FPGA hardware.
+
+\subsection{Linear State-Space Iteration}
+Although the specific implementation details of commercial HIL platforms such
+as PLECS~\cite{PLECSHIL8508021}, dSPACE~\cite{DspaceHIL9570187}, and Typhoon
+HIL~\cite{TyphoonHil9628306} are proprietary, they share a common fundamental
+approach: utilizing ideal, linear switch models to represent power
+semiconductors. Unlike physical device models (e.g., SPICE), ideal switches
+allow the circuit to be represented as a sequence of linear time-invariant
+(LTI) systems, which can be efficiently solved using linear state-space
+iteration on FPGA hardware~\cite{DspaceHIL9570187}.
+
+In this framework, the circuit is modeled using a set of first-order
+differential equations where the state variables $x$ typically represent
+inductor currents and capacitor voltages. For any fixed combination of switch
+states, the system behavior is described by the continuous-time state-space
+equations:
+\begin{align}
+    \dot{x} & = A_{\alpha} x + B_{\alpha} u \label{eq:LTI-state}  \\
+    y       & = C_{\alpha} x + D_{\alpha} u \label{eq:LTI-output}
+\end{align}
+where $A_{\alpha}$ is the state transition matrix, $B_{\alpha}$ is the input matrix, $C_{\alpha}$ is the output matrix, and $D_{\alpha}$ represents direct feedthrough from input to output.
+
+The core computational task involves discretizing these continuous-time
+equations using numerical integration schemes, such as the forward Euler,
+backward Euler, or trapezoidal rule. At each time step, the state vector $x$ is
+updated based on the current input $u$ and the previous state, requiring
+matrix-vector multiplications (MVM).
+
+If the circuit contains $n$ switches, there are theoretically up to $2^n$
+distinct topologies~\cite{DspaceHIL9570187}. Every unique combination $\alpha$
+of switch states (on/off) yields a specific set of system matrices $A_{\alpha},
+    B_{\alpha}, C_{\alpha}, D_{\alpha}$. The state-space approach is practical for
+real-time simulation only if these matrices can be generated automatically or
+pre-calculated for the required configurations~\cite{PLECSAlgorithm794588}.
+
+\subsection{Handling Discontinuities and Dirac Impulses}
+A critical complexity in using ideal switches is the handling of instantaneous
+topological changes. In physical reality, continuity of inductor currents and
+capacitor voltages is maintained by semiconductor physics. In contrast, ideal
+switching allows for instantaneous topological changes that may force a state
+variable to a specific value discontinuously\cite{PLECSAlgorithm794588, Massarini921362}. For example, if a switch shorts a
+capacitor or opens a series inductor, the state variable is mathematically
+forced to jump, resulting in theoretical Dirac
+impulses~\cite{OversampleFactorRequire2182021}:
+\begin{equation}
+    [x(t_{sw}^+) - x(t_{sw}^-)] \cdot \sigma(t - t_{sw}) = \int_{-\infty}^{t} [x(t_{sw}^+) - x(t_{sw}^-)] \cdot \delta(\tau - t_{sw}) \, d\tau
+\end{equation}
+where $\sigma$ is the Heaviside step function, $\delta$ is the Dirac delta function, and $x(t_{sw}^-)$ and $x(t_{sw}^+)$ represent the state limits before and after the switching instant $t_{sw}$.
+The value $x(t_{sw}^+)$ is not free: integrating the circuit equations across
+the switching instant shows that the total charge on every set of capacitors
+and the total flux linkage of every set of inductors that are connected
+through the switching event are the same just before and just after it, while
+the stored energy can only decrease, the difference being dissipated by the
+ideal switch~\cite{PLECSAlgorithm794588, Massarini921362}. Together with the
+constraints of the new topology, this conservation law determines
+$x(t_{sw}^+)$ uniquely (Section~\ref{sec:state_reset}).
+
+If not handled numerically, these impulses lead to erroneous switch state
+detection or simulation instability. To address this, algorithms separate the
+system output into a non-impulsive component ($y$) and an impulsive component
+($y^{(\delta)}$)~\cite{PLECSAlgorithm794588}:
+\begin{equation}
+    y^{(\delta)} = C^{(\delta)}x + D^{(\delta)}u
+\end{equation}
+When a switching event occurs, if $y^{(\delta)}$ is non-zero (indicating, for example, a voltage spike across a freewheeling diode caused by an opening inductor), 
+the algorithm detects an inconsistent topology and forces the necessary switch transitions immediately~\cite{PLECSAlgorithm794588, Massarini611264,DspaceHIL9570187}.
+
+
+
+% \section{AI Engine Array}
+% The AIE (AI Engine) array is a collection of AIE tiles that form the core of
+% the AMD AIE architecture. This architecture combines both Single Instruction
+% Multiple Data (SIMD) and Very Long Instruction Word (VLIW) principles. We use
+% AMD’s AIE XDNA2 architecture~\cite{AMD_XDNA, AMDNPUarticle} as a representative
+% example of spatial computing.
+
+% In this architecture, processor cores are organized into a two-dimensional grid
+% structure forming a VLIW compute fabric. Specifically, the XDNA2 features
+% a 32-CT grid organized in a checkerboard layout, consisting of 8 columns where each
+% column contains 4 Compute Tiles (CTs). The array is supported by
+% Memory Tiles (MTs) and Shim Tiles (STs) to manage the memory hierarchy and external
+% communication~\cite{AMDNPUarticle}.
+
+% \begin{figure}[!ht]
+%     \centerline{\includegraphics[width=\columnwidth]{images/XDNA2.png}}
+%     \caption{Illustration of the NPU architecture. The layout highlights key components:
+%     Compute Tiles (CTs) for processing, Memory Tiles (MTs) for L2 data storage, and
+%     Shim Tiles (STs) that manage DMA access to main memory.}
+%     \label{fig:XDNA2}
+% \end{figure}
+
+% \subsection{Compute Tiles (CT)}
+% Each Compute Tile serves as the computation core, operating at a clock speed of up
+% to 1.8\,GHz. The CT consists of a scalar processor, which handles complex
+% pointer arithmetic, and a vector processor optimized for SIMD operations~\cite{AMDNPUarticle}.
+
+% \subsubsection{Vector Processor and Memory}
+% The vector processor supports both floating-point and fixed-point operations.
+% It integrates pre-add units capable of handling basic vector functions, such as
+% minimum/maximum calculations and direct vector comparisons, efficiently within the
+% pipeline.
+
+% Critically for dataflow execution, each CT contains its own local data memory (L1),
+% divided into eight banks totaling 64\,KB\@. This L1 memory is accessible via
+% Direct Memory Access (DMA) interfaces, allowing for high-speed local data manipulation.
+% Double buffering of input and output buffers in L1 is utilized to overlap data transfers
+% with computation, effectively hiding transfer latency.
+
+% \subsection{Memory Hierarchy and Data Movement}
+% The architecture employs a flexible data-movement network that enables direct
+% tile-to-tile communication, alleviating internal bandwidth bottlenecks.
+% Communication relies on two primary interfaces~\cite{AMDNPUarticle}:
+% \begin{itemize}
+%     \item \textbf{AIE Memory Access:} This enables direct load/store operations between
+%     neighboring CTs, allowing for tight coupling of adjacent compute units.
+%     \item \textbf{AXI4 Interconnects:} This interface facilitates DMA transfers to
+%     non-adjacent CTs via AXI4 streams and supports input broadcasting by duplicating
+%     data for multiple CTs.
+% \end{itemize}
+
+% \subsubsection{Memory Tiles (MT) and Shim Tiles (ST)}
+% To support the CT array, 8 Memory Tiles (MTs) are positioned at the bottom of the
+% array. Each MT contains 512\,KB of high-bandwidth L2 memory.
+% Below the MTs, Shim Tiles (STs) interface with the main memory (off-chip DDR).
+% Data flows from main memory to L2 (MT) and then to L1 (CT) via DMA channels defined as
+% Memory-Mapped to Stream (MM2S) for reading and Stream to Memory-Mapped (S2MM) for
+% writing.
+
+% \subsection{Programming and Execution Model}
+% Programming the platform involves defining kernels mapped to CTs and managing data
+% buffers via the Multi-Level Intermediate Representation (MLIR)~\cite{MLIR_Compiler_Framework}.
+% The executable binary, known as an \texttt{xclbin}, encapsulates all kernels, data-movement
+% configurations, and runtime execution sequences~\cite{IRON_AIE_Programming_Guide}.
+
+
+\section{AI Engine Array}
+The AIE (AI Engine) array is a collection of AIE tiles that form the core of
+the AMD AIE architecture. This architecture combines both Single Instruction
+Multiple Data (SIMD) and Very Long Instruction Word (VLIW) principles. We use
+AMD’s AIE XDNA2 architecture~\cite{AMD_XDNA, AMDNPUarticle} as a representative
+example of spatial computing.
+
+In this architecture, processor cores are organized into a two-dimensional grid
+structure. Specifically, the XDNA2 consists of 8 vertical columns, each
+containing a fixed layout of tiles: four compute tiles (CTs) for processing,
+one memory tile (MT) for data storage, and one shim tile (ST) for interfacing
+with external components. Figure~\ref{fig:XDNA2} illustrates the structural
+pattern of the array.
+
+\begin{figure}[!ht]
+    \centerline{\includegraphics[width=\columnwidth]{images/XDNA2.png}}
+    \caption{Illustration of two AI Engine (AIE) columns within the XDNA 2 architecture.
+    The layout highlights key components: \textcolor{green!50!black}{compute tiles (CTs)} for processing, \textcolor{Dandelion!90!orange}{memory tiles (MTs)} for data storage, and \textcolor{blue}{shim tiles (STs)} that manage I/O\@. [cite\_start]Communication is handled by AXI4 interconnects (gray switch boxes). [cite: 77--80]}
+    \label{fig:XDNA2}
+\end{figure}
+
+\subsubsection{Data Movement}
+The AIE offers a highly flexible dataflow programming model. The switch boxes
+(gray boxes in Figure \ref{fig:XDNA2}) provide four or more 64-bit AXI4-Stream
+paths in all four directions. Additionally, the cascade stream interface (red
+arrows) connects each CT with a 512-bit wide path, and each CT has 256-bit
+direct memory access to its neighbors (yellow arrows).
+
+\subsubsection{Compute Tiles (CT)}
+Each compute tile serves as the computation core, consisting of a 32-bit scalar
+RISC processor and a VLIW vector processor. The vector processor in XDNA2
+operates at up to 1.8\,GHz and supports SIMD operations on int8, int16, and
+bfloat16 datatypes, with emulation support for single-precision floating-point
+(FP32). Due to the lack of cache and branch prediction on the processors, all
+instructions have fixed latencies, requiring the compiler to statically
+schedule instructions to avoid pipeline hazards.
+
+\subsection{Programming the Platform}
+Programming the platform involves two main components: kernel codes mapped to
+execute on CTs and the Multi-Level Intermediate Representation
+(MLIR)~\cite{MLIR_Compiler_Framework}, which specifies data flow and buffer
+allocations between tiles~\cite{IRON_AIE_Programming_Guide}.

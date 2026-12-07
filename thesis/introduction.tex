@@ -1,0 +1,114 @@
+\chapter{Introduction}
+
+\section{Motivation}
+The global imperative to reduce carbon emissions and mitigate climate change has
+dramatically accelerated the electrification of the automotive sector. As the
+market share of Electric Vehicles (EV) and Hybrid-Electric Vehicles (HEV)
+expands, the internal electronic architectures of these platforms are becoming
+increasingly sophisticated. Modern powertrain systems rely heavily on complex
+power electronics, such as Onboard Chargers (OBC) and DC/DC converters (e.g.,
+Dual Active Bridge or CLLC resonant converters), to efficiently manage power
+flow between high-voltage and low-voltage networks \cite{PLECSHIL8508021, Kiffe2018Echtzeitsimulation,DspaceHIL9570187,TyphoonHil9628306}.
+
+Beyond the automotive industry, the exponential growth of cloud computing and
+Artificial Intelligence (AI) workloads has triggered a parallel surge in demand
+for efficient power distribution within data centers. These facilities now
+require high-density power conversion stages to handle the massive energy
+requirements of modern server racks.
+
+This structural complexity, characterized by high-frequency switching and a
+high density of components, has created a critical demand for faster, safer,
+and more accurate simulation technologies. Consequently, Hardware-in-the-Loop
+(HIL) simulation has emerged as the industry standard for system testing and
+validation. In a HIL configuration, the physical plant is replaced by a
+real-time computational model. This model ingests the controller's output,
+computes the plant's dynamic response, and feeds the resulting signals back to
+the controller. This closed-loop setup facilitates automated, reliable, and
+reproducible testing under laboratory conditions, significantly mitigating the
+costs and safety risks associated with testing on physical prototypes.
+
+\section{Challenges in Real-Time Simulation}
+Simulating power electronic circuits in real-time is a computationally
+demanding task. Unlike mechanical systems, power electronics are ``stiff"
+systems characterized by high eigenvalues and extremely fast dynamics driven by
+high switching frequencies. To achieve real-time performance, the selection of
+an appropriate mathematical modeling strategy is paramount.
+
+\subsection{Modeling Paradigms: Nodal vs. State-Space}
+Broadly, circuit simulation approaches fall into Nodal Analysis or State-Space
+Analysis. Nodal analysis (common in SPICE tools) relies on iterative solvers
+(e.g., Newton-Raphson) to resolve non-linearities. However, the variable
+execution time of iterative methods makes them unsuitable for the strict,
+deterministic timing requirements of HIL simulation \cite{Massarini921362}.
+
+In contrast, State-Space analysis describes the system using a set of first-order
+differential equations:
+\begin{equation}
+    \dot{x}(t) = A x(t) + B u(t)
+\end{equation}
+By discretizing these equations with a fixed time step, the system response can
+be calculated using deterministic matrix-vector multiplications. This
+predictability makes state-space methods the preferred choice for real-time
+applications.
+
+\subsection{The Topology Explosion}
+A specific challenge in this domain is the representation of switching events.
+To maximize computational efficiency, semiconductor devices are often modeled
+as ideal switches. However, this binary behavior implies that for a topology
+with $n$ independent switches, there exist $2^n$ unique circuit topologies.
+
+In a linear state-space formulation, each topology corresponds to a unique set
+of system matrices $(A_{\alpha}, B_{\alpha})$. While it is not feasible to calculate these
+matrices on-the-fly during a sub-microsecond simulation step, they can be
+precomputed. However, storing a distinct state-space description for every
+unique combination of switch positions leads to a combinatorial explosion,
+imposing severe demands on both memory bandwidth and storage capacity.
+
+\section{Hardware Architectures for HIL}
+To address these computational and timing challenges, the industry has largely
+adopted Field-Programmable Gate Array (FPGA) platforms. FPGAs offer the
+fine-grained clock scheduling necessary to capture fast switching events that
+standard CPUs cannot handle efficiently. Current state-of-the-art HIL
+implementations—such as those by PLECS \cite{PLECSHIL8508021}, dSPACE
+\cite{DspaceHIL9570187}, and Typhoon HIL \cite{TyphoonHil9628306}—manage
+complexity by deploying these linear state-space iteration models onto the FPGA
+fabric.
+
+However, FPGA-based HIL systems face inherent limitations: development requires
+complex Hardware Description Language (HDL) expertise, compilation times are
+lengthy, and there is a rigid trade-off between generic solvers (easy to use
+but resource-heavy) and circuit-specific implementations (efficient but inflexible).
+Furthermore, as the number of switches increases, the limited on-chip memory of
+FPGAs becomes a bottleneck for storing the requisite $2^n$ state-space models
+\cite{DspaceHIL9570187}.
+
+\subsection{Emerging Platform: AI Engines (AIE)}
+With the ubiquity of AI workloads, a new class of hardware known as the Neural
+Processing Unit (NPU) has emerged. While primarily designed for AI inference,
+the architecture of these processors—optimized for massive parallelism and
+high-bandwidth matrix-vector multiplication—makes them a promising, yet
+unexplored, candidate for real-time HIL simulation.
+
+This thesis investigates the AMD AI Engine (AIE) architecture found in the
+Versal ACAP series. Unlike the fine-grained logic of FPGAs, the AIE is a
+coarse-grained array of VLIW (Very Long Instruction Word) and SIMD (Single
+Instruction, Multiple Data) processors. Because the core mathematical operation
+of State-Space simulation is matrix multiplication, the AIE's hardware
+acceleration aligns theoretically with the needs of power electronics
+simulation. Exploring whether this dataflow-driven architecture can sustain the
+low-latency feedback loops required for HIL is a novel research direction.
+
+\section{Contribution}
+This study explores, for the first time, the feasibility of deploying a
+real-time HIL simulation purely on AMD's AIE architecture. The central question
+is whether a spatial computing platform designed for AI throughput can meet the
+sub-microsecond latency requirements of high-frequency switching circuits.
+
+Our main contributions are summarized as follows:
+\begin{itemize}
+    \item \textbf{Automated Modeling Algorithm:} We provide a detailed step-by-step description of the algorithm used to realize and precompute state-matrices for arbitrary circuit topologies, including the derivation of the charge- and flux-conserving state reset at topology changes.
+    \item \textbf{First Experimental Evaluation:} We present the first documented implementation of a power converter real-time simulation running on AMD AIE hardware.
+    \item \textbf{Novel Pipelined Architecture:} We propose a pipelined dual-core architecture with two implementation variants—\textit{Matrix Cached} and \textit{Runtime Matrix Fetching}—to efficiently address the $2^n$ topology memory challenge on AIE tiles.
+    \item \textbf{Comparative Analysis:} We conduct a rigorous accuracy evaluation against C++ (single precision) and PLECS commercial baselines to validate the numerical fidelity of the AIE implementation.
+    \item \textbf{Performance Profiling:} We offer a detailed breakdown of execution performance, analyzing Direct Memory Access (DMA) overhead, cache behavior, and vector processing utilization to identify system bottlenecks.
+\end{itemize}

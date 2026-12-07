@@ -1,0 +1,30 @@
+\chapter{Related Work}
+\label{ch:relatedWork}
+
+\section{Method for real-time circuit simulation}
+
+% SPICE and its limitations for Real-Time
+The SPICE (Simulation Program with Integrated Circuit Emphasis) simulator, developed in the 1970s at UC Berkeley, has long been the cornerstone of electronic circuit simulation. Over the decades, numerous enhancements have been made to its non-linear device modeling capabilities, establishing it as the gold standard for offline accuracy. However, the core issue of SPICE-based simulators lies in their reliance on Modified Nodal Analysis (MNA) coupled with iterative numerical methods, such as the Newton-Raphson algorithm. While highly accurate, these iterative solvers introduce non-deterministic execution times, rendering them unsuitable for hard real-time applications where a fixed time-step is mandatory.
+
+While there are existing works on deploying SPICE-like simulations on Field Programmable Gate Arrays (FPGAs) to accelerate computation \cite{Tang8576622}, these implementations often suffer from resource bottlenecks when scaling to larger circuit topologies or require complex floating-point handling that limits achievable clock frequencies.
+
+% Alternative Real-Time Methods (State-Space and Switches)
+To address the latency constraints of real-time emulation, researchers have historically pivoted toward discretized modeling techniques. However, representing semiconductor switches (e.g., MOSFETs, IGBTs) in these frameworks presents a significant challenge. Non-state-space based methods often struggle with the ``switched circuit" problem. For instance, the resistive switch model \cite{Champagne1271316} attempts to model the device as a binary resistance (high/low). However, this approach often results in a stiff system matrix with widely spread eigenvalues, requiring extremely small time-steps to maintain stability, which is counter-productive for real-time performance.
+
+Alternatively, the inductive-capacitive (LC) switch model \cite{Pejovic318904}—often associated with the Fixed Admittance Matrix (FAM) method—mitigates the matrix re-factorization overhead. Yet, this introduces artificial storage elements into the circuit, which can impair simulation accuracy by generating spurious oscillations during switching events. Consequently, traditional methods largely fail to strike an optimal balance between the high fidelity required for modern power electronics and the low latency required for Hardware-in-the-Loop (HIL) testing.
+
+\section{Hardware Application for NPU in Scientific Computing}
+
+% Context of AIE/NPU
+The advent of the Neural Processing Unit (NPU), specifically architectures like AMD's Versal AI Engines (AIE), marks a paradigm shift in heterogeneous computing. While the AIE architecture is primarily designed for machine learning and Large Language Model (LLM) inference tasks \cite{André11008965, arXiv:2512.13282}, its underlying structure—consisting of arrays of VLIW (Very Long Instruction Word) vector processors with massive memory bandwidth—holds significant distinct potential for deterministic scientific computing.
+
+% The Gap and Current Progress
+Despite this potential, there are few prior works exploring the applicability of NPUs outside the domain of neural networks. The challenge lies in the rigidity of the dataflow models required by NPUs, which differ significantly from the general-purpose flexibility of CPUs or the massive thread parallelism of GPUs.
+
+However, recent studies have begun to demonstrate the efficacy of these architectures for rigorous mathematical modeling.
+For instance, NPUs have been successfully adapted for real-time signal processing \cite{FortanetCapetillo2025},
+leveraging their vector capabilities for fast Fourier transforms and filtering. 
+Furthermore, in the domain of electromagnetic physics, 
+the architecture has been applied to scientific Finite-Difference Time-Domain (FDTD) simulations \cite{FDTD10.1145/3706628.3708822}. 
+These works suggest that the spatial compute architecture of the NPU can be repurposed to solve linear algebra-heavy differential equations, 
+offering a promising avenue for accelerating circuit simulation beyond the capabilities of traditional processors.

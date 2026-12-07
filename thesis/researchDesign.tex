@@ -1,0 +1,2477 @@
+% \chapter{Research Design and Methods}
+% This section describes the theory and methodology used in realizing the state-space iteration.
+
+% \section{State Space Realization}
+
+% While the specific state-space Hardware-in-the-Loop (HIL) algorithms employed by commercial platforms such as PLECS~\cite{PLECSHIL8508021}, dSPACE~\cite{DspaceHIL9570187}, and Typhoon~\cite{TyphoonHil9628306} remain proprietary, they generally share a common approach: modeling power semiconductor devices as ideal, linear switches. Furthermore, these platforms typically convert circuit topologies into linear state-space difference equations prior to FPGA deployment.
+
+% This work presents a comparable linear state-space algorithm tailored for the HIL simulation of power electronic circuits. 
+% \textbf{Pedagogical Note:} To facilitate the derivation of the mathematical framework, we analyze a simple \textbf{Boost Converter} topology (Figure~\ref{fig:boost_converter}) in this chapter. However, the experimental validation in Chapter 4 utilizes a more complex \textbf{Half-Bridge LLC Resonant Converter}. The methodology derived here is generalizable to the LLC topology.
+% The circuit comprises an inductor $L$, capacitor $C$, diode $D$, switch $S$, and load resistor $R$. The switch $S$ is controlled by a Pulse-Width Modulation (PWM) signal with a switching period $T_s$ and duty cycle $D$. Selecting the inductor current $i_L$ and capacitor voltage $v_C$ as state variables, the component dynamics are governed by the constitutive equations $i_C = C \frac{dv_C}{dt}$ and $v_L = L \frac{di_L}{dt}$. The system is driven by the input source voltage $V_{in}$.
+
+% \begin{figure}[htbp]
+%     \centering
+%     \includegraphics[width=0.8\textwidth]{images/boost}
+%     \caption{Boost converter circuit diagram}
+%     \label{fig:boost_converter}
+% \end{figure}
+
+% \subsection{Incidence Matrix}
+
+% The behavior of any circuit network is governed by three fundamental laws:\chapter{Research Design and Methods}
+% This section describes the theory and methodology used in realizing the state-space iteration.
+
+% \section{State Space Realization}
+
+% While the specific state-space Hardware-in-the-Loop (HIL) algorithms employed by commercial platforms such as PLECS~\cite{PLECSHIL8508021}, dSPACE~\cite{DspaceHIL9570187}, and Typhoon~\cite{TyphoonHil9628306} remain proprietary, they generally share a common approach: modeling power semiconductor devices as ideal, linear switches. Furthermore, these platforms typically convert circuit topologies into linear state-space difference equations prior to FPGA deployment.
+
+% This work presents a comparable linear state-space algorithm tailored for the HIL simulation of power electronic circuits. 
+% \textbf{Pedagogical Note:} To facilitate the derivation of the mathematical framework, we analyze a simple \textbf{Boost Converter} topology (Figure~\ref{fig:boost_converter}) in this chapter. However, the experimental validation in Chapter 4 utilizes a more complex \textbf{Half-Bridge LLC Resonant Converter}. The methodology derived here is generalizable to the LLC topology.
+% The circuit comprises an inductor $L$, capacitor $C$, diode $D$, switch $S$, and load resistor $R$. The switch $S$ is controlled by a Pulse-Width Modulation (PWM) signal with a switching period $T_s$ and duty cycle $D$. Selecting the inductor current $i_L$ and capacitor voltage $v_C$ as state variables, the component dynamics are governed by the constitutive equations $i_C = C \frac{dv_C}{dt}$ and $v_L = L \frac{di_L}{dt}$. The system is driven by the input source voltage $V_{in}$.
+
+% \begin{figure}[htbp]
+%     \centering
+%     \includegraphics[width=0.8\textwidth]{images/boost}
+%     \caption{Boost converter circuit diagram}
+%     \label{fig:boost_converter}
+% \end{figure}
+
+% \subsection{Incidence Matrix}
+
+% The behavior of any circuit network is governed by three fundamental laws: Kirchhoff's Current Law (KCL), Kirchhoff's Voltage Law (KVL), and the specific element branch characteristics. To apply these laws within a computational framework, the visual topology of the circuit's directed graph $G_d$ must be translated into a numerical format suitable for digital storage and linear algebra operations. The \textbf{node-branch incidence matrix} (or simply, incidence matrix) serves this purpose.
+
+% \textbf{Definition: Incidence Matrix $A_a$.} For a directed graph $G_d$ consisting of $n$ nodes and $b$ branches, the incidence matrix is defined as an $n \times b$ matrix:
+% \[
+% A_a = [a_{ij}]
+% \]
+% where the entries are determined by the orientation of the branches relative to the nodes~\cite{LOChua}:
+% \[
+% a_{ij} = \begin{cases} 
+% 1 & \text{if branch } j \text{ is incident at node } i \text{ and directed \textbf{away} from the node} \\
+% -1 & \text{if branch } j \text{ is incident at node } i \text{ and directed \textbf{toward} the node} \\
+% 0 & \text{if branch } j \text{ is not incident at node } i
+% \end{cases}
+% \]
+
+% Applying this definition to the boost converter circuit in Figure~\ref{fig:boost_converter}, we derive the following incidence matrix as show in Table \ref{tab:incidence_matrix}.
+% Note that additional branches (such as ammeters and voltmeters) are included in the topological description:
+
+% \begin{table}[htbp]
+% \centering
+% \caption{Incidence Matrix of the Boost Converter Circuit}
+% \label{tab:incidence_matrix}
+% \resizebox{\textwidth}{!}{% Resizes table to fit page width
+% \begin{tabular}{|l|c|c|c|c|c|c|c|c|c|c|} % chktex 44
+% \hline
+% \textbf{Node} & \textbf{Vin} & \textbf{S1} & \textbf{L1} & \textbf{D1} & \textbf{AMD1} & \textbf{VMD1} & \textbf{C1} & \textbf{R1} & \textbf{VM-VR} & \textbf{AM-IL} \\ \hline
+% N1 & 1 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline % chktex 44
+% N2 & 0 & 1 & 0 & 1 & 0 & 1 & 0 & 0 & 0 & -1 \\ \hline % chktex 44
+% N3 & 0 & 0 & 0 & 0 & -1 & 0 & 1 & 1 & 1 & 0 \\ \hline % chktex 44
+% N4 & 0 & 0 & -1 & 0 & 0 & 0 & 0 & 0 & 0 & 1 \\ \hline % chktex 44
+% NAMD1 & 0 & 0 & 0 & -1 & 1 & -1 & 0 & 0 & 0 & 0 \\ \hline % chktex 44
+% \end{tabular}%
+% }
+% \end{table}
+
+% Given the matrix is of shape $(n \times b)$, where $n$ is the number of nodes and $b$ is the number of branches, it should contains 
+% n column of linear independent matrix, which can be realize by finding the pivots of the matrix. The incident matrix column is then rearrange
+% to have the first n column to be linearly independent.  
+
+% The incidence matrix of boost convert circuit happens to already have the frist n column to be linearly independent, thus no rearrangement is needed.
+
+% \subsection{Cutset Matrix}
+% In graph network theory, an edge cutset is any set of edges whose removal splits a connected graph into two disconnected components.
+% On page 140 of \cite{LOChua}, the cutset matrix is defined as follows:
+
+% \textbf{Definition: Cutset Matrix $D_a$.} For a directed graph $G_a$ with $b$ branches and $n_c$ oriented cutsets, we define the cutset matrix to be an $n_c \times b$ matrix
+% \[
+% D_a = [d_{ij}]
+% \]
+% where
+% \[
+% d_{ij} = \begin{cases} 
+% 1 & \text{if branch } j \text{ is in cutset } i, \text{ and their directions agree} \\
+% -1 & \text{if branch } j \text{ is in cutset } i, \text{ and their directions oppose} \\
+% 0 & \text{if branch } j \text{ is not in cutset } i
+% \end{cases}
+% \]
+
+% While manual identification is possible, a more systematic approach leveraging the incidence matrix is derived in \cite{LOChua}x, given by:
+% \[  D = A_{T}^{-1} A\]
+% where $A_{T}$ is the tree component of the incidence matrix $A$.
+
+% Theorem 3-2 of \cite{LOChua} states that any $n$ linearly independent rows of the incidence matrix $A$ form a tree of $A$. 
+% Thus, by selecting the first $n$ rows of the incidence matrix $A$ of the boost converter circuit, we can form a tree of $A$ and compute the cutset matrix $D$. 
+
+% The resulting cutset matrix, extracted from the analysis, is presented below. Note that the highlighted columns correspond to specific component groups within the circuit topology.
+
+% % Define custom colors to match the image source
+% \definecolor{excelOrange}{RGB}{255, 192, 0}
+% \definecolor{excelGreen}{RGB}{146, 208, 80}
+
+% \begin{table}[h]
+% \centering
+% \caption{Cutset Matrix of the Boost Converter Circuit}
+% \label{tab:cutset_matrix}
+% \resizebox{\textwidth}{!}{% Optional: resizes table to fit page width if needed
+% \begin{tabular}{|l|c|c|c|c|c|>{\columncolor{excelOrange}}c|>{\columncolor{excelGreen}}c|>{\columncolor{excelGreen}}c|>{\columncolor{excelGreen}}c|>{\columncolor{excelGreen}}c|>{\columncolor{excelGreen}}c|}
+% \hline
+% \textbf{Node} & \textbf{Vin} & \textbf{S1} & \textbf{L1} & \textbf{D1} & \textbf{AMD1} & \textbf{R1} & \textbf{VMD1} & \textbf{C1} & \textbf{VM1-VR} & \textbf{AM1-IL} \\ \hline
+% N1 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 \\ \hline
+% N2 & 0 & 1 & 0 & 0 & 0 & 1 & 0 & 1 & 1 & -1 \\ \hline
+% N3 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & -1 \\ \hline
+% N4 & 0 & 0 & 0 & 1 & 0 & -1 & 1 & -1 & -1 & 0 \\ \hline
+% NAMD1 & 0 & 0 & 0 & 0 & 1 & -1 & 0 & -1 & -1 & 0 \\ \hline
+% \end{tabular}%
+% }
+% \end{table}
+
+% \subsection{Classification of Port and Non-Port Elements}
+% Chua \cite{LOChua} (p. 249) and subsequent work by Massarini \cite{Massarini921362} introduce a distinction between port and non-port elements for network analysis. Port elements are defined to include:
+% \begin{enumerate}
+%     \item All independent voltage and current sources.
+%     \item All ideal switches and diodes.
+%     \item All capacitors and inductors.
+%     \item All output variable sensors, specifically short-circuit (sc) elements like ammeters and open-circuit (oc) elements like voltmeters, provided they are not associated with the aforementioned port elements.
+% \end{enumerate}
+
+% Conversely, non-port elements are defined as resistors and dependent voltage or current sources. In the specific case of the boost converter circuit under analysis, the resistor $R_1$ is identified as the sole non-port element, while all remaining components are classified as port elements.
+
+% \subsection{Method of Systematic Elimination}
+% To apply the method of systematic elimination, the cutset matrix is partitioned into four sub-matrices, reflecting the classification of port and non-port elements within the network's topological tree and cotree. 
+% Let the subscripts $z$ and $y$ denote the non-port branches (including independent and/or controlled sources) located in the tree and cotree, respectively. Correspondingly, the subscripts $a$ and $b$ denote the port branches within the tree and cotree. Under these definitions, the fundamental cutset equations (KCL) are formulated as:
+
+% \begin{equation}
+% \begin{array}{c}
+% \hspace{1em} \overbrace{\hphantom{\mathbf{1}_{aa} \quad \mathbf{0}_{az}}}^{\text{Tree}} \hspace{1em} \overbrace{\hphantom{\mathbf{D}_{ay} \quad \mathbf{D}_{ab}}}^{\text{Cotree}} \\
+% \hspace{0.5em} a \hspace{1.8em} z \hspace{2.2em} y \hspace{1.8em} b \\
+% \left[
+% \begin{array}{cc|cc}
+% \mathbf{1}_{aa} & \mathbf{0}_{az} & \mathbf{D}_{ay} & \mathbf{D}_{ab} \\
+% \mathbf{0}_{za} & \mathbf{1}_{zz} & \mathbf{D}_{zy} & \mathbf{D}_{zb}
+% \end{array}
+% \right]
+% \end{array}
+% \begin{bmatrix}
+% i_a \\
+% i_z \\
+% i_y \\
+% i_b
+% \end{bmatrix}
+% =
+% \begin{bmatrix}
+% 0 \\
+% 0
+% \end{bmatrix}
+% \label{eq:cutset_matrix}
+% \end{equation}
+
+% \noindent where the matrix partition explicitly separates the port variables ($a, b$) from the non-port variables ($z, y$) across the tree and cotree structures \cite{LOChua}.
+% For the boost converter circuit, given there is no non-port elemen in the tree, the sub-matrix $\mathbf{D}_{zy}$ and $\mathbf{D}_{zb}$ are empty matrices. 
+% Thus, the $D_{ay}$ and $D_{ab}$ sub-matrix can be directly extracted from the cutset matrix, which is the orange and green section shown shown in Table \ref{tab:cutset_matrix}. 
+
+% From here on, the systematic elimination process starts by forming a tableau form in page 261 of \cite{LOChua}
+
+% \begin{equation}
+% \label{eq:TableauForm}
+% \setlength{\arraycolsep}{5pt} % Adjust column spacing slightly
+% \begin{bmatrix}
+%     1 & 0 & D_{zy} & 0 & 0 & 0 & D_{zb} & 0  \\
+%     0 & 1 & 0 & -D_{zy}^t & 0 & 0 & 0 & -D_{ay}^t \\
+%     0 & 0 & D_{ay} & 0 & 1 & 0 & D_{ab} & 0 \\
+%     0 & 0 & 0 & -D_{zb}^t & 0 & 1 & 0 & -D_{ab}^t \\ 
+%     F_{iz} &  F_{vy} &  F_{iy} &  F_{vz} &  F_{ia} &  F_{vb} &  F_{ib} &  F_{va} \\
+% \end{bmatrix}
+% \begin{bmatrix}
+%     i_z \\ v_y \\ i_y \\ v_z \\ i_a \\ v_b \\ i_b \\ v_a
+% \end{bmatrix}
+% = \mathbf{0}
+% \end{equation}
+
+% Note that the first and third rows in equation \ref{eq:TableauForm} are the KCL equations, the second and fourth 
+% rows are KVL equations, and the last row gives the nonport branch characteristics branch.
+
+% For the boost convert circuit, the right vector variable is defined as the following:
+% $i_{z} : \{\}$, $v_{y}: \{ V_{R1}\}$, $i_{y}: \{ I_{R1}\}$, $v_{z}: \{\}$, 
+% $i_{a}: \{ I_{Vin}, I_{S1}, I_{L1}, I_{D1}, I_{AMD1}\}$,
+% $v_{b}: \{ V_{VMD1}, V_{C1}, V_{VMVR}, V_{AMIL}\}$,
+% $i_{b}: \{ I_{VMD1}, I_{C1}, I_{VMVR}, I_{AMIL}\}$,
+% $v_{a}: \{ V_{Vin}, V_{S1}, V_{L1}, V_{D1}, V_{AMD1}\}$. 
+
+% The resistor $R1$ is the only non-port element in the boost converter circuit, thus
+% the last row of equation \ref{eq:TableauForm} can be written with Ohm's law  of $V_{R1} = I_{R1} * R1$
+% in which $F_{vy} = 1$, $F_{iy} = -R1$, and all other sub-matrix are zero matrix.
+
+% The tableau form in equation \ref{eq:TableauForm} can be further simplified by 
+% equation \ref{eq:F_Form} and \ref{eq:F_Form_sub} to form the $F$ matrix \cite{LOChua}.
+
+% Following equation \ref{eq:F_Form} and \ref{eq:F_Form_sub}, the $F$ matrix of
+% the boost convert circuit is shown in Table \ref{tab:F_matrix_full}.
+
+% \begin{equation}
+% \label{eq:F_Form}
+% \setlength{\arraycolsep}{5pt}
+% \begin{bmatrix}
+%     D_{ay} & 0  & 1 & 0 & D_{ab} & 0 \\
+%     0 & -D_{zb}^t & 0 & 1 & 0 & -D_{ab}^t \\
+%     \hat{F}_{iy} & \hat{F}_{vz} & \hat{F}_{ia} & \hat{F}_{vb} & \hat{F}_{ib} & \hat{F}_{va}\\
+% \end{bmatrix}
+% \begin{bmatrix}
+%     i_y \\ v_z \\ i_a \\ v_b \\ i_b \\ v_a
+% \end{bmatrix}
+% = \mathbf{0}
+% \end{equation}
+
+% \begin{equation}
+% \label{eq:F_Form_sub}
+% \begin{aligned}
+%     \hat{F}_{iy} &= F_{iy} - F_{iz}D_{zy} \\
+%     \hat{F}_{vz} &= F_{vz} + F_{vy}D^t_{zy} \\
+%     \hat{F}_{ib} &= F_{ib} - F_{iz}D_{zb} \\
+%     \hat{F}_{va} &= F_{va} + F_{vy}D^t_{ay} \\
+%     \hat{F}_{ia} &= F_{ia} \\
+%     \hat{F}_{vb} &= F_{vb} \\
+% \end{aligned}
+% \end{equation}
+
+% \begin{table}[htbp]
+% \centering
+
+% \small
+% \setlength{\tabcolsep}{1pt} % Adjusts spacing to fit all 19 columns
+% \caption{F Matrix (Full View)}
+% \label{tab:F_matrix_full}
+% \begin{tabular}{|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+% \hline
+% $\mathbf{I_{R1}}$ & $\mathbf{I_{Vin}}$ & $\mathbf{I_{S1}}$ & $\mathbf{I_{L1}}$ & $\mathbf{I_{D1}}$ & $\mathbf{I_{AMD1}}$ & $\mathbf{V_{VMD1}}$ & $\mathbf{V_{C1}}$ & $\mathbf{V_{VM-VR}}$ & $\mathbf{V_{AM-IL}}$ & $\mathbf{I_{VMD1}}$ & $\mathbf{I_{C1}}$ & $\mathbf{I_{VM-VR}}$ & $\mathbf{I_{AM-IL}}$ & $\mathbf{V_{Vin}}$ & $\mathbf{V_{S1}}$ & $\mathbf{V_{L1}}$ & $\mathbf{V_{D1}}$ & $\mathbf{V_{AMD1}}$ \\ \hline
+% 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 \\ \hline
+% 1 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 1 & -1 & 0 & 0 & 0 & 0 & 0 \\ \hline
+% 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 0 & 0 & 0 & 0 & 0 \\ \hline
+% -1 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 1 & -1 & -1 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+% -1 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & -1 & -1 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+% 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 0 \\ \hline
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 0 & 1 & 1 \\ \hline
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 0 & 1 & 1 \\ \hline
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & -1 & 1 & 1 & 0 & 0 \\ \hline
+% -R1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & -1 & -1 & 0 & 1 & 0 & -1 \\ \hline
+% \end{tabular}
+% \end{table}
+
+% \subsection{Extract Linear System Matrix}
+% At this point, observe that the ordering of the elements within the port variable vector is arbitrary. Consequently, the columns are rearranged into the following order \cite{Massarini921362}:
+
+% \begin{equation}
+% \label{eq:reorder-vector}
+% \left[ \begin{array}{cccccccc} \mathbf{w} &  \tilde{ \mathbf{u}} & \mathbf{s} & \mathbf{y} & \dot{\mathbf{x}}^{(0)} & \mathbf{x}^{(0)} & \mathbf{0} & \mathbf{u} \end{array} \right]^T
+% \end{equation}
+
+% where the constituent vectors are defined as:
+
+% \begin{equation}
+% \begin{aligned}
+% \label{eq:reorder-def}
+% \mathbf{w} &= \left[ \begin{array}{cc} \mathbf{i}_{y} & \mathbf{v}_{z} \end{array} \right]^T \\    
+% \tilde{\mathbf{u}} &= \left[ \begin{array}{cc} \mathbf{i}_{E_i} & \mathbf{v}_{J_i} \end{array} \right]^T \\
+% \mathbf{s} &= \left[ \begin{array}{cc} \mathbf{i}_{ON} & \mathbf{v}_{OFF} \end{array} \right]^T \\
+% \mathbf{y} &= \left[ \begin{array}{cc} \mathbf{i}_{sc} & \mathbf{v}_{oc} \end{array} \right]^T \\
+% \dot{\mathbf{x}}^{(0)} &= \left[ \begin{array}{cc} \dot{\mathbf{v}}_{C} & \dot{\mathbf{i}}_{L} \end{array} \right]^T \\
+% \mathbf{x}^{(0)} &= \left[ \begin{array}{cc} \mathbf{v}_{C} & \mathbf{i}_{L} \end{array} \right]^T \\
+% \mathbf{0} &= \left[ \begin{array}{cccc} \mathbf{v}_{sc} & \mathbf{i}_{oc} & \mathbf{v}_{ON} & \mathbf{i}_{OFF} \end{array} \right]^T \\
+% \mathbf{u} &= \left[ \begin{array}{cc} \mathbf{v}_{E_i} & \mathbf{i}_{J_i} \end{array} \right]^T
+% \end{aligned}
+% \end{equation}
+
+% The proposed structure explicitly orders the locations as follows:
+% (a) response voltage or current variables of non-port elements (subscripts $y$ and $z$ represent the non-port element in tree or cotree);
+% (b) response variables of source ports (subscripts $E_i$ and $J_i$);
+% (c) switching port variables; 
+% (d) output variables; 
+% (e) derivatives of all capacitor voltages and inductor currents; 
+% (f) the capacitor voltages and inductor currents themselves; 
+% (g) zero-valued port variables; and 
+% (h) input source values. After re-ordering the system according to this vector structure, it can be reduced to echelon form.
+
+% After reordering the system according to \eqref{eq:reorder-vector} and applying row-echelon form, the matrix can be expressed as:
+
+% \begin{equation}
+% \label{eq:matrix-system}
+% \left[
+% \begin{array}{cccccccc}
+% \mathbf{T} & \dots & \dots & \dots & \dots & \dots & \dots & \dots \\
+% \mathbf{0} & \mathbf{U} & \dots & \dots & \dots & \dots & \dots & \dots \\
+% \mathbf{0} & \mathbf{0} & \mathbf{S} & \dots & \dots & \dots & \dots & \dots \\
+% \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{Q} & \mathbf{-C_{1}} & \mathbf{-C} & \dots & \mathbf{-D} \\
+% \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{M} & \mathbf{-A} & \dots & \mathbf{-B}
+% \end{array}
+% \right]
+% \left[
+% \begin{array}{c}
+% \mathbf{w} \\
+% \tilde{\mathbf{u}} \\
+% \mathbf{s} \\
+% \mathbf{y} \\
+% \dot{\mathbf{x}}^{(0)} \\
+% \mathbf{x}^{(0)} \\
+% \mathbf{0} \\
+% \mathbf{u}
+% \end{array}
+% \right] = \mathbf{0}
+% \end{equation}
+
+% In \eqref{eq:matrix-system}, the blocks $\mathbf{T}$, $\mathbf{U}$, $\mathbf{S}$, and $\mathbf{Q}$
+% multiply the variable vectors $\mathbf{w}$, $\tilde{\mathbf{u}}$, $\mathbf{s}$, and $\mathbf{y}$,
+% respectively, and the block $\mathbf{M}$ multiplies the vector of time derivatives $\dot{\mathbf{x}}^{(0)}$. 
+
+% If the variables of the circuit elements inside the $n$-port are determined, $\mathbf{T}$ is a nonsingular square block. $\mathbf{U}_\epsilon$, $\mathbf{S}_\epsilon$, $\mathbf{Q}_\epsilon$, and $\mathbf{M}_\epsilon$ may be either square or rectangular blocks. Different cases may occur. For instance, if $\mathbf{U}_\epsilon$, $\mathbf{S}_\epsilon$, $\mathbf{Q}_\epsilon$, and $\mathbf{M}_\epsilon$ are square blocks and there is no equation of the form:
+
+% \begin{equation}
+% \left[ \begin{array}{ccc} 0 & \dots & 0 \end{array} \right] \dot{\mathbf{x}}^{(0)} + \left[ \begin{array}{ccc} 0 & \dots & 0 \end{array} \right] \mathbf{x}^{(0)} + \left[ \begin{array}{ccc} 0 & \dots & 0 \end{array} \right] \mathbf{u} = 0
+% \end{equation}
+
+% then the given network has a unique solution. 
+% By elementary row operations, $\mathbf{Q}$ can be reduced to an identity matrix\cite{Massarini921362}.
+
+% In all the cases in which the state equations exists, $\mathbf{M}$ is obtainable as a square echelon matrix of order equalt to the number
+% of state variables. This block may or may not have zero rows according to the fact that the variables in x may or may not be linearly dependent. 
+% The number of zero rows coresponds to the number of reactive elements for which $V_{c}$ or $I_{l}$
+% are not independent variables. For more detail, see section \ref{sec:handle_dependent_variables}.
+
+% From \ref{eq:matrix-system}, the state-space iteration is defined as 
+% \begin{equation}
+% \label{eq:state-space-iteration}
+% \mathbf{M}  \mathbf{E}   \dot{\mathbf{x}} = \mathbf{A} \mathbf{x} + \mathbf{B} \mathbf{u}
+% \end{equation}
+% with output equation 
+% \begin{equation}
+% \label{eq:state-space-output}
+% \mathbf{y} = \mathbf{C_{1}} E \dot{\mathbf{x}} +  \mathbf{C} \mathbf{x} + \mathbf{D} \mathbf{u}
+% \end{equation}
+% where $\dot{x}$ is the derivatives of state variables and $\mathbf{E}$ 
+% defines the capacitance and inductance values of the reactive elements in the circuit \cite{Li10363677}. 
+% $\mathbf{E}$ is normally a diagonal matrix corresponding to the capacitance and inductance values of the reactive elements in the circuit,
+% with the exception when modeling the mutual inductance between inductors with certain coupling coefficient.
+
+% Back to the boost circuit example, by reordering the column as specified in \ref{eq:reorder-def} and reducing to row-echelon form as in \ref{eq:matrix-system}, 
+% the linear system matrix of the boost converter circuit is obtained as shown in Table \ref{tab:linear_matrix_switch_on_voltage_off} with 
+% $E$ matrix defined as
+% \[E = \begin{bmatrix}
+% L & 0 \\
+% 0 & C
+% \end{bmatrix}\].
+
+% \begin{table}[h]
+% \centering
+% \small
+% \caption{Matrix at Switch On and Diode Off}
+% \label{tab:linear_matrix_switch_on_voltage_off}
+% \setlength{\tabcolsep}{1pt}
+% \begin{tabular}{|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+% \hline
+% \textbf{$I_{R1}$} & \textbf{$I_{Vin}$} & \textbf{$I_{S1}$} & \textbf{$V_{D1}$} & \textbf{$I_{AMD1}$} & \textbf{$I_{AM-IL}$} & \textbf{$V_{VMD1}$} & \textbf{$V_{VM-VR1}$} & \textbf{$V_{L1}$} & \textbf{$I_{C1}$} & \textbf{$I_{L1}$} & \textbf{$V_{C1}$} & \textbf{$V_{S1}$} & \textbf{$I_{D1}$} & \textbf{$V_{AMD1}$} & \textbf{$V_{AM-IL}$} & \textbf{$I_{VMD1}$} & \textbf{$I_{VM-VR}$} & \textbf{$V_{Vin}$} \\ \hline
+
+% \cellcolor{peach}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & $-1/R$ & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & \cellcolor{lightgrey}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & 0 & \cellcolor{softgreen}1 & \cellcolor{softgreen}0 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 0 & 0 & 1 & 0 & 0 & 1 & 0 & 0 \\ \hline
+
+% 0 & 0 & \cellcolor{softgreen}0 & \cellcolor{softgreen}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & -1 & 0 & 1 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}0 & 0 & -1 & 0 & 0 & -1 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}-1 & \cellcolor{midgreen}0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}1 & -1 & 0 & 1 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}-1 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{brightred}1 & \cellcolor{brightred}0 & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}0 & 1 & 0 & 0 & 1 & 0 & 0 & \cellcolor{cyanblue}-1 \\ \hline
+
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{brightred}0 & \cellcolor{brightred}1 & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}$1/R$ & 0 & -1 & 0 & 0 & -1 & 1 & \cellcolor{cyanblue}0 \\ \hline
+% \end{tabular}
+% \end{table}
+
+% \section{Matrix Iteration For Change In Switch or Diode State}
+
+% \begin{table}[h]
+% \centering
+% \small
+% \caption{Matrix With Columns Swapped for Switch S1 OFF and Diode D1 OFF}
+% \label{tab:matrix_initial_swapped}
+% \setlength{\tabcolsep}{1pt}
+% \begin{tabular}{|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+% \hline
+% \textbf{$I_{R1}$} & \textbf{$I_{Vin}$} & \textbf{$V_{S1}$} & \textbf{$V_{D1}$} & \textbf{$I_{AMD1}$} & \textbf{$I_{AM1-IL}$} & \textbf{$V_{VMD1}$} & \textbf{$V_{VM1-VR1}$} & \textbf{$V_{L1}$} & \textbf{$I_{C1}$} & \textbf{$I_{L1}$} & \textbf{$V_{C1}$} & \textbf{$I_{S1}$} & \textbf{$I_{D1}$} & \textbf{$V_{AMD1}$} & \textbf{$V_{AM1-IL}$} & \textbf{$I_{VMD1}$} & \textbf{$I_{VM1-VR}$} & \textbf{$V_{Vin}$} \\ \hline
+
+% \cellcolor{peach}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & -0.2 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & \cellcolor{lightgrey}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & 0 & \cellcolor{softgreen}0 & \cellcolor{softgreen}0 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 0 & 1 & 1 & 0 & 0 & 1 & 0 & 0 \\ \hline
+
+% 0 & 0 & \cellcolor{softgreen}-1 & \cellcolor{softgreen}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 1 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}0 & 0 & -1 & 0 & 0 & -1 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}-1 & \cellcolor{midgreen}0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & -1 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}1 & 0 & 0 & 1 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}-1 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & \cellcolor{brightred}1 & \cellcolor{brightred}0 & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}0 & 0 & 0 & 0 & 1 & 0 & 0 & \cellcolor{cyanblue}-1 \\ \hline
+
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{brightred}0 & \cellcolor{brightred}1 & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}$1/R$ & 0 & -1 & 0 & 0 & -1 & 1 & \cellcolor{cyanblue}0 \\ \hline
+% \end{tabular}
+% \end{table}
+
+% \begin{table}[h]
+% \centering
+% \small
+% \caption{Matrix at Switch Off and Diode Off}
+% \label{tab:matrix_linear_matrix_switch_off_diode_off}
+% \setlength{\tabcolsep}{1pt}
+% \begin{tabular}{|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+% \hline
+% \textbf{$I_{R1}$} & \textbf{$I_{Vin}$} & \textbf{$V_{S1}$} & \textbf{$V_{D1}$} & \textbf{$I_{AMD1}$} & \textbf{$I_{AM1-IL}$} & \textbf{$V_{VMD1}$} & \textbf{$V_{VM1-VR1}$} & \textbf{$V_{L1}$} & \textbf{$I_{C1}$} & \textbf{$I_{L1}$} & \textbf{$V_{C1}$} & \textbf{$I_{S1}$} & \textbf{$I_{D1}$} & \textbf{$V_{AMD1}$} & \textbf{$V_{AM1-IL}$} & \textbf{$I_{VMD1}$} & \textbf{$I_{VM1-VR}$} & \textbf{$V_{Vin}$} \\ \hline
+
+% \cellcolor{peach}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & $-1/R$ & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & \cellcolor{lightgrey}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 1 & 0 & 0 & 1 & 0 \\ \hline
+
+% 0 & 0 & \cellcolor{softgreen}1 & \cellcolor{softgreen}0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & -1 \\ \hline
+
+% 0 & 0 & \cellcolor{softgreen}0 & \cellcolor{softgreen}1 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 1 & 0 & 0 & 1 & 1 & 0 & 0 & -1 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}0 & 0 & -1 & 0 & 0 & -1 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}0 & -1 & -1 & 0 & 0 & -1 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{orangeblock}1 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}1 & 0 & 0 & 1 & 1 & 0 & 0 & \cellcolor{lightblue}-1 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}-1 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{brightred}0 & \cellcolor{brightred}1 & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}$1/R$ & 0 & -1 & 0 & 0 & -1 & 1 & \cellcolor{cyanblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{brightred}0 & \cellcolor{brightred}0 & \cellcolor{brightyellow}1 & \cellcolor{brightyellow}0 & -1 & -1 & 0 & 0 & -1 & 0 & \cellcolor{cyanblue}0 \\ \hline
+% \end{tabular}
+% \end{table}
+
+% As indicated in equation \ref{eq:reorder-def}, the $s$ columns represents current switching port states, where
+% port's current indicate the switch is on and port's voltage indicate the switch is off. 
+
+% During the ideal switched network operation, the topology changes affect only the $s$ columns. 
+% Because when an ideal swithc changes from the ON to the OFF state, the corresponding port ceases to be a voltage 
+% port and becomes a current port. This fact implies only an exchange between its port variables comprises in the arrays
+% $s$ and $0$ of \ref{eq:reorder-def}, which in turn involves an exchange in corresponding columns of the matrix.
+
+% Continuing with boost converter example, to transition from S1 On and D1 OFF to S1 OFF and D1 OFF, 
+% one has to first swap the column corresponding to $I_{S1}$ with the column corresponding to $V_{S1}$,
+% see table \ref{tab:matrix_initial_swapped}, and
+% reduce the matrix to row-echelon form, as reflected in table \ref{tab:matrix_linear_matrix_switch_off_diode_off}.
+
+% In table \ref{tab:matrix_linear_matrix_switch_off_diode_off}, the $E$ matrix is the same as before while $M$ matrix is 
+% no longer an identity matrix as the inductor current is no longer an independent variable when both the switch and diode are OFF.
+% To properly handle the scenario of dependent variables in the state-space iteration, refer to section \ref{sec:handle_dependent_variables}.
+
+% While distinguishing between dependent and independent variable is explicit visually,
+% dependent variable if the corresponding row in $M$ matrix is zero and pivot fall in the $x$ columns, the problems turn out to be an
+% assignment problem that can be solved by the Hungarian algorithm can be solved in polynomial time. 
+
+% \section{Handle dependent Variables}
+% \label{sec:handle_dependent_variables}
+
+% As mention in previous section, certain switch topology may lead to dependent state variables. 
+% For the following analysis, let $x_{1}$ represents all \textbf{independent state variables} and $x_{2}$ represents all \textbf{dependent state variables} with
+% $M_{f}$ defined in equation \ref{eq:Mf_def}.
+
+% \begin{equation}
+% \label{eq:Mf_def}
+% {M_{f}} = {M}  {E}
+% \end{equation}
+
+% Then, equation \ref{eq:state-space-iteration} can be rewritten as:
+% \begin{equation}
+% \label{eq:state-space-dependent-expand}
+% \begin{matrix}
+% \begin{bmatrix}
+% {M_{f11}} & {M_{f12}} \\
+% {0} & {0}
+% \end{bmatrix}
+% \begin{bmatrix}
+% \dot{{x}}_{1} \\
+% \dot{{x}}_{2}
+% \end{bmatrix} =
+% \begin{bmatrix}
+% {A_{11}} & {A_{12}} \\
+% {A_{21}} & {A_{22}}
+% \end{bmatrix}
+% \begin{bmatrix}
+% {x}_{1} \\
+% {x}_{2}
+% \end{bmatrix} +
+% \begin{bmatrix}
+% {B_{1}} \\
+% {B_{2}}
+% \end{bmatrix}
+% {u}
+% \end{matrix}
+% \end{equation}
+
+% This gives rise to two sets of equations:
+% \begin{equation}
+% \label{eq:dynamics}
+% \begin{aligned}
+% {M_{f11}} {\dot{x}}_{1} + {M_{f12}} {\dot{x}}_{2} &= {A_{11}} {x}_{1} + {A_{12}} {x}_{2} + {B_{1}} {u} \\
+% \end{aligned}
+% \end{equation}
+
+% \begin{equation}
+% \label{eq:constraints}
+% \begin{aligned}
+% 0 &= {A_{21}} {x}_{1} + {A_{22}} {x}_{2} + {B_{2}} {u} \\
+% \end{aligned}
+% \end{equation}
+
+% When $\mathbf{A_{22}}$ is invertible, $\mathbf{x_{2}}$ can be solved directly as 
+% \begin{equation}
+% \label{eq:dependent_variable_solution}
+% {x_{2}} = - {A_{22}}^{-1} \left( {A_{21}} {x_{1}} + {B_{2}} {u} \right)
+% \end{equation}  
+
+% In scenario when $\mathbf{A_{22}}$ is not invertible, invertibility is still guarantee through exploring the the null-space of ${A_{22}}$ \cite{Li10363677}.
+
+% In addition, by taking the derivative of equation \ref{eq:dependent_variable_solution}, $\dot{{x_{2}}}$ can be expressed as
+% \begin{equation}
+% \label{eq:dependent_variable_derivative_solution}
+% {{\dot{x}_{2}}} = - {A_{22}}^{-1} \left( {A_{21}} {\dot{x}_{1}} + {B_{2}} \dot{{u}} \right)  \approx{ - {A_{22}}^{-1} {A_{21}} {\dot{x}_{1}} }
+% \end{equation}
+
+% assuming the derivative of input $\dot{\mathbf{u}}$ is zero for one step.
+
+% Substituting equation \ref{eq:dependent_variable_solution} and \ref{eq:dependent_variable_derivative_solution} into equation \ref{eq:dynamics}, the state-space iteration can be reformulated as:
+% \begin{equation}
+% \label{eq:dynamics_reduced}
+% (M_{f11} - M_{f12}A_{22}^{-1}A_{21})\dot{x}_1 = (A_{11} - A_{12}A_{22}^{-1}A_{21})x_1 + (B_1 - A_{12}A_{22}^{-1}B_2)u
+% \end{equation}
+% which further simplifies to
+% \begin{equation}
+% \label{eq:dynamics_reduced_simplified}
+% \begin{aligned}
+% A_{11,\text{new}} &=
+% \left(M_{f11} - M_{f12}A_{22}^{-1}A_{21}\right)^{-1}
+% \left(A_{11} - A_{12}A_{22}^{-1}A_{21}\right) \\[6pt]
+% B_{1,\text{new}} &=
+% \left(M_{f11} - M_{f12}A_{22}^{-1}A_{21}\right)^{-1}
+% \left(B_{1} - A_{12}A_{22}^{-1}B_{2}\right) \\[6pt]
+% \dot{x}_{1} &= A_{11,\text{new}} x_{1} + B_{1,\text{new}} u
+% \end{aligned}
+% \end{equation}
+
+% Plugging equation \ref{eq:dynamics_reduced_simplified} into equation \ref{eq:dependent_variable_derivative_solution}, 
+% the dependent variable $\mathbf{{\dot{x}_{2}}}$ can be redefined as 
+% \begin{equation}
+% \label{eq:dependent_variable_solution_final}
+% \begin{aligned}
+% \dot{x}_{2} &= - A_{22}^{-1} A_{21} A_{11, \text{new}} x_{1} - A_{22}^{-1} A_{21} B_{1, \text{new}} u \\
+% \end{aligned}
+% \end{equation}
+
+% Fusing equation \ref{eq:dynamics_reduced_simplified}, \ref{eq:dependent_variable_solution_final}, and \ref{eq:dependent_variable_solution},
+% the new state-space iteration of $\mathbf{\dot{x}}$ can be expressed as 
+% \begin{equation}
+% \label{eq:final_state_space_iteration}
+% \begin{aligned}
+% \begin{bmatrix}
+% \dot{x}_{1} \\
+% \dot{x}_{2}
+% \end{bmatrix} &=
+%  + A_{new} 
+% \begin{bmatrix}
+% x_{1} \\
+% x_{2}
+% \end{bmatrix}
+% + B_{new} u \\
+% A_{new} &= \begin{bmatrix}
+% A_{11, \text{new}} & 0 \\
+% - A_{22}^{-1} A_{21} A_{11, \text{new}} & 0
+% \end{bmatrix} \\
+% B_{new} &=
+% \begin{bmatrix}
+% B_{1, \text{new}} \\
+% - A_{22}^{-1} A_{21} B_{1, \text{new}}
+% \end{bmatrix}\\
+% A_{dependent} &=
+% \begin{bmatrix}
+% I, & 0 \\
+% -A_{22}^{-1} A_{21}, & 0
+% \end{bmatrix}
+% \end{aligned}
+% \end{equation}
+
+% where $A_{dependent}$ defines the relationship between dependent and independent state variables.
+
+% In similar fashion, the output equation \ref{eq:state-space-output} can be reformulated as 
+
+% \begin{equation}
+% \label{eq:output_reduced}
+% \begin{aligned}
+% y&= C_{1} E \dot{x} + C x + D u \\
+% y&= C_{1} E \dot{x} +
+% \begin{bmatrix} C_{01} & C_{02} \end{bmatrix} \begin{bmatrix} x_{1} \\ x_{2} \end{bmatrix} + D u \\
+% y&= C_{1} E \dot{x} + C_{new} x + D_{new} u \\
+% C_{new} &= 
+% \begin{bmatrix}
+%   C_{01}-C_{02} A_{22}^{-1}A_{21} & 0  
+% \end{bmatrix} \\
+% D_{new} &= (D-C_{02} A_{22}^{-1} B_{2}) 
+% \end{aligned}
+% \end{equation}
+
+% which can be further reduced by substituting equation \ref{eq:final_state_space_iteration} as
+% \begin{equation}
+% \label{eq:output_reduced_final}
+% \begin{aligned}
+% y &= C_{1} E \dot{x} + C_{new} x + D_{new} u \\
+% y &=(C_{1} E A_{new} + C_{new} ) x + (C_{1} E B_{new} + D_{new}) u \\ 
+% \end{aligned}
+% \end{equation}
+
+% \section{Diode Toggle Logic}
+% \label{sec:diode_toggle_logic}
+% By using the output equations, it is possible to determine the diode states at each time step. 
+% Under normal opeartion, a diode is on when the voltage across it is positive, and off when the current is positive.
+% However, during the switch transition, the on/off of external switch may cause dependent states, which leads to an impulse response 
+% which also affects the diode state. In addition, due to the inaccuracies of the fixed time step and numerical discretization approach, the switch-value 
+% for the current and next simulation step might be contradicting, causing unnecesary numerical oscillation \cite{DspaceHIL9570187}. 
+
+% While the voltage and current value can be directly obtained from the output equation by looking 
+% at the corresponding voltage/current of the diode based on its current state, the impulse response is 
+% calculated using the following equation:
+% \begin{equation}
+% \label{eq:diode_impulse_response}
+% \begin{aligned}
+% y_{impulse} &= C_{1} E \dot{x} \\  
+% y_{impulse} &= C_{1} E
+% \begin{bmatrix}
+% A_{dependent} - I
+% \end{bmatrix} 
+% x
+% \end{aligned}
+% \end{equation}
+
+% In addition, the prediction for diodes' state at next time step is given by equation \ref{eq:diode_next_state_prediction} using forward Euler method:
+% \begin{equation}
+% \label{eq:diode_next_state_prediction}
+% \begin{aligned}
+% y &= (C_{1} E A_{new}+ C_{new} ) x + (C_{1} E B_{new} + D_{new}) u\\ 
+% \frac{d}{dt} y =  \dot{y} &=  (C_{1} E A_{new}+ C_{new} ) \dot{x} + (C_{1} E B_{new} + D_{new}) \dot{u} \\
+% \dot{y} &\approx  (C_{1} E A_{new}+ C_{new} ) \dot{x} \\
+% y_{next} &\approx \dot{y} \Delta t + y\approx (C_{1} E A_{new}+ C_{new} ) \dot{x} \Delta t \\
+% y_{next} &\approx (C_{1} E A_{new}+ C_{new} ) (A_{new} x + B_{new} u) \Delta t + y \\
+% \end{aligned}
+% \end{equation}
+
+% The final diode state decision is made based on the following logic:
+% \begin{itemize}
+% \item If external switch toggled
+% \subitem if $V_{D_{impulse}} > 0 $: Turn diode ON
+% \subitem else if diode's $I_{D_{impulse}} > 0 $: Turn diode OFF
+% \item else
+% \subitem if diode is currenlty OFF and $V_D > 0 $ and $V_{D_{next}} > 0$  : Turn diode ON
+% \subitem else if diode is currently ON and $I_D > 0 $ and $I_{D_{next}} > 0$ : Turn diode OFF
+% \end{itemize}
+
+% \section{Next State Logic}
+% Given the system is a Linear Time-Invariant (LTI) system during each time step, the next state $\mathbf{x_{k+1}}$ can be
+% calculated as
+% \begin{equation}
+% \label{eq:next_state_calculation}
+% \begin{aligned}
+% x_{k+1} &= e^{A_{new} \Delta t} x_{k} + \int_{0}^{\Delta t} e^{A_{new} \tau} d\tau B_{new} u_{k} \\
+% \end{aligned}
+% \end{equation}
+
+% The discrete-time update equation \ref{eq:next_state_calculation} can be discretize using various numerical integration methods
+% such as forward euler, trapezoidal, pade approximation, etc \cite{Kiffe2018Echtzeitsimulation}.
+
+% With that in mind, the discrete-time state-space iteration can be expressed as
+% \begin{equation}
+% \label{eq:discrete_time_state_space}
+% \begin{aligned}
+% x_{k+1} &= A_{d} A_{dependent} x_{k} + B_{d}  A_{dependent} u_{k} \\
+% y_{impulse} &= C_{1} E A_{new} x_{k}  + C_{1} E B_{new} u_{k} \\
+% y_{natural} &= C_{new} x_{k} + D_{new} u_{k} \\
+% \end{aligned}
+% \end{equation}
+% where $A_{d}$ and $B_{d}$ are the discreted version of $A_{new}$ and $B_{new}$ respectively.
+
+% The logic for the output at each time step:
+% \begin{itemize}
+% \item If external switch toggled or no diode state change:  $y_{next}$ = $y_{impulse}$ + $y_{natural}$
+% \item else : $y_{next}$ = $y_{impulse}$
+% \end{itemize}
+
+%  Kirchhoff's Current Law (KCL), Kirchhoff's Voltage Law (KVL), and the specific element branch characteristics. To apply these laws within a computational framework, the visual topology of the circuit's directed graph $G_d$ must be translated into a numerical format suitable for digital storage and linear algebra operations. The \textbf{node-branch incidence matrix} (or simply, incidence matrix) serves this purpose.
+
+% \textbf{Definition: Incidence Matrix $A_a$.} For a directed graph $G_d$ consisting of $n$ nodes and $b$ branches, the incidence matrix is defined as an $n \times b$ matrix:
+% \[
+% A_a = [a_{ij}]
+% \]
+% where the entries are determined by the orientation of the branches relative to the nodes~\cite{LOChua}:
+% \[
+% a_{ij} = \begin{cases} 
+% 1 & \text{if branch } j \text{ is incident at node } i \text{ and directed \textbf{away} from the node} \\
+% -1 & \text{if branch } j \text{ is incident at node } i \text{ and directed \textbf{toward} the node} \\
+% 0 & \text{if branch } j \text{ is not incident at node } i
+% \end{cases}
+% \]
+
+% Applying this definition to the boost converter circuit in Figure~\ref{fig:boost_converter}, we derive the following incidence matrix as show in Table \ref{tab:incidence_matrix}.
+% Note that additional branches (such as ammeters and voltmeters) are included in the topological description:
+
+% \begin{table}[htbp]
+% \centering
+% \caption{Incidence Matrix of the Boost Converter Circuit}
+% \label{tab:incidence_matrix}
+% \resizebox{\textwidth}{!}{% Resizes table to fit page width
+% \begin{tabular}{|l|c|c|c|c|c|c|c|c|c|c|} % chktex 44
+% \hline
+% \textbf{Node} & \textbf{Vin} & \textbf{S1} & \textbf{L1} & \textbf{D1} & \textbf{AMD1} & \textbf{VMD1} & \textbf{C1} & \textbf{R1} & \textbf{VM-VR} & \textbf{AM-IL} \\ \hline
+% N1 & 1 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline % chktex 44
+% N2 & 0 & 1 & 0 & 1 & 0 & 1 & 0 & 0 & 0 & -1 \\ \hline % chktex 44
+% N3 & 0 & 0 & 0 & 0 & -1 & 0 & 1 & 1 & 1 & 0 \\ \hline % chktex 44
+% N4 & 0 & 0 & -1 & 0 & 0 & 0 & 0 & 0 & 0 & 1 \\ \hline % chktex 44
+% NAMD1 & 0 & 0 & 0 & -1 & 1 & -1 & 0 & 0 & 0 & 0 \\ \hline % chktex 44
+% \end{tabular}%
+% }
+% \end{table}
+
+% Given the matrix is of shape $(n \times b)$, where $n$ is the number of nodes and $b$ is the number of branches, it should contains 
+% n column of linear independent matrix, which can be realize by finding the pivots of the matrix. The incident matrix column is then rearrange
+% to have the first n column to be linearly independent.  
+
+% The incidence matrix of boost convert circuit happens to already have the frist n column to be linearly independent, thus no rearrangement is needed.
+
+% \subsection{Cutset Matrix}
+% In graph network theory, an edge cutset is any set of edges whose removal splits a connected graph into two disconnected components.
+% On page 140 of \cite{LOChua}, the cutset matrix is defined as follows:
+
+% \textbf{Definition: Cutset Matrix $D_a$.} For a directed graph $G_a$ with $b$ branches and $n_c$ oriented cutsets, we define the cutset matrix to be an $n_c \times b$ matrix
+% \[
+% D_a = [d_{ij}]
+% \]
+% where
+% \[
+% d_{ij} = \begin{cases} 
+% 1 & \text{if branch } j \text{ is in cutset } i, \text{ and their directions agree} \\
+% -1 & \text{if branch } j \text{ is in cutset } i, \text{ and their directions oppose} \\
+% 0 & \text{if branch } j \text{ is not in cutset } i
+% \end{cases}
+% \]
+
+% While manual identification is possible, a more systematic approach leveraging the incidence matrix is derived in \cite{LOChua}x, given by:
+% \[  D = A_{T}^{-1} A\]
+% where $A_{T}$ is the tree component of the incidence matrix $A$.
+
+% Theorem 3-2 of \cite{LOChua} states that any $n$ linearly independent rows of the incidence matrix $A$ form a tree of $A$. 
+% Thus, by selecting the first $n$ rows of the incidence matrix $A$ of the boost converter circuit, we can form a tree of $A$ and compute the cutset matrix $D$. 
+
+% The resulting cutset matrix, extracted from the analysis, is presented below. Note that the highlighted columns correspond to specific component groups within the circuit topology.
+
+% % Define custom colors to match the image source
+% \definecolor{excelOrange}{RGB}{255, 192, 0}
+% \definecolor{excelGreen}{RGB}{146, 208, 80}
+
+% \begin{table}[h]
+% \centering
+% \caption{Cutset Matrix of the Boost Converter Circuit}
+% \label{tab:cutset_matrix}
+% \resizebox{\textwidth}{!}{% Optional: resizes table to fit page width if needed
+% \begin{tabular}{|l|c|c|c|c|c|>{\columncolor{excelOrange}}c|>{\columncolor{excelGreen}}c|>{\columncolor{excelGreen}}c|>{\columncolor{excelGreen}}c|>{\columncolor{excelGreen}}c|>{\columncolor{excelGreen}}c|}
+% \hline
+% \textbf{Node} & \textbf{Vin} & \textbf{S1} & \textbf{L1} & \textbf{D1} & \textbf{AMD1} & \textbf{R1} & \textbf{VMD1} & \textbf{C1} & \textbf{VM1-VR} & \textbf{AM1-IL} \\ \hline
+% N1 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 \\ \hline
+% N2 & 0 & 1 & 0 & 0 & 0 & 1 & 0 & 1 & 1 & -1 \\ \hline
+% N3 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & -1 \\ \hline
+% N4 & 0 & 0 & 0 & 1 & 0 & -1 & 1 & -1 & -1 & 0 \\ \hline
+% NAMD1 & 0 & 0 & 0 & 0 & 1 & -1 & 0 & -1 & -1 & 0 \\ \hline
+% \end{tabular}%
+% }
+% \end{table}
+
+% \subsection{Classification of Port and Non-Port Elements}
+% Chua \cite{LOChua} (p. 249) and subsequent work by Massarini \cite{Massarini921362} introduce a distinction between port and non-port elements for network analysis. Port elements are defined to include:
+% \begin{enumerate}
+%     \item All independent voltage and current sources.
+%     \item All ideal switches and diodes.
+%     \item All capacitors and inductors.
+%     \item All output variable sensors, specifically short-circuit (sc) elements like ammeters and open-circuit (oc) elements like voltmeters, provided they are not associated with the aforementioned port elements.
+% \end{enumerate}
+
+% Conversely, non-port elements are defined as resistors and dependent voltage or current sources. In the specific case of the boost converter circuit under analysis, the resistor $R_1$ is identified as the sole non-port element, while all remaining components are classified as port elements.
+
+% \subsection{Method of Systematic Elimination}
+% To apply the method of systematic elimination, the cutset matrix is partitioned into four sub-matrices, reflecting the classification of port and non-port elements within the network's topological tree and cotree. 
+% Let the subscripts $z$ and $y$ denote the non-port branches (including independent and/or controlled sources) located in the tree and cotree, respectively. Correspondingly, the subscripts $a$ and $b$ denote the port branches within the tree and cotree. Under these definitions, the fundamental cutset equations (KCL) are formulated as:
+
+% \begin{equation}
+% \begin{array}{c}
+% \hspace{1em} \overbrace{\hphantom{\mathbf{1}_{aa} \quad \mathbf{0}_{az}}}^{\text{Tree}} \hspace{1em} \overbrace{\hphantom{\mathbf{D}_{ay} \quad \mathbf{D}_{ab}}}^{\text{Cotree}} \\
+% \hspace{0.5em} a \hspace{1.8em} z \hspace{2.2em} y \hspace{1.8em} b \\
+% \left[
+% \begin{array}{cc|cc}
+% \mathbf{1}_{aa} & \mathbf{0}_{az} & \mathbf{D}_{ay} & \mathbf{D}_{ab} \\
+% \mathbf{0}_{za} & \mathbf{1}_{zz} & \mathbf{D}_{zy} & \mathbf{D}_{zb}
+% \end{array}
+% \right]
+% \end{array}
+% \begin{bmatrix}
+% i_a \\
+% i_z \\
+% i_y \\
+% i_b
+% \end{bmatrix}
+% =
+% \begin{bmatrix}
+% 0 \\
+% 0
+% \end{bmatrix}
+% \label{eq:cutset_matrix}
+% \end{equation}
+
+% \noindent where the matrix partition explicitly separates the port variables ($a, b$) from the non-port variables ($z, y$) across the tree and cotree structures \cite{LOChua}.
+% For the boost converter circuit, given there is no non-port elemen in the tree, the sub-matrix $\mathbf{D}_{zy}$ and $\mathbf{D}_{zb}$ are empty matrices. 
+% Thus, the $D_{ay}$ and $D_{ab}$ sub-matrix can be directly extracted from the cutset matrix, which is the orange and green section shown shown in Table \ref{tab:cutset_matrix}. 
+
+% From here on, the systematic elimination process starts by forming a tableau form in page 261 of \cite{LOChua}
+
+% \begin{equation}
+% \label{eq:TableauForm}
+% \setlength{\arraycolsep}{5pt} % Adjust column spacing slightly
+% \begin{bmatrix}
+%     1 & 0 & D_{zy} & 0 & 0 & 0 & D_{zb} & 0  \\
+%     0 & 1 & 0 & -D_{zy}^t & 0 & 0 & 0 & -D_{ay}^t \\
+%     0 & 0 & D_{ay} & 0 & 1 & 0 & D_{ab} & 0 \\
+%     0 & 0 & 0 & -D_{zb}^t & 0 & 1 & 0 & -D_{ab}^t \\ 
+%     F_{iz} &  F_{vy} &  F_{iy} &  F_{vz} &  F_{ia} &  F_{vb} &  F_{ib} &  F_{va} \\
+% \end{bmatrix}
+% \begin{bmatrix}
+%     i_z \\ v_y \\ i_y \\ v_z \\ i_a \\ v_b \\ i_b \\ v_a
+% \end{bmatrix}
+% = \mathbf{0}
+% \end{equation}
+
+% Note that the first and third rows in equation \ref{eq:TableauForm} are the KCL equations, the second and fourth 
+% rows are KVL equations, and the last row gives the nonport branch characteristics branch.
+
+% For the boost convert circuit, the right vector variable is defined as the following:
+% $i_{z} : \{\}$, $v_{y}: \{ V_{R1}\}$, $i_{y}: \{ I_{R1}\}$, $v_{z}: \{\}$, 
+% $i_{a}: \{ I_{Vin}, I_{S1}, I_{L1}, I_{D1}, I_{AMD1}\}$,
+% $v_{b}: \{ V_{VMD1}, V_{C1}, V_{VMVR}, V_{AMIL}\}$,
+% $i_{b}: \{ I_{VMD1}, I_{C1}, I_{VMVR}, I_{AMIL}\}$,
+% $v_{a}: \{ V_{Vin}, V_{S1}, V_{L1}, V_{D1}, V_{AMD1}\}$. 
+
+% The resistor $R1$ is the only non-port element in the boost converter circuit, thus
+% the last row of equation \ref{eq:TableauForm} can be written with Ohm's law  of $V_{R1} = I_{R1} * R1$
+% in which $F_{vy} = 1$, $F_{iy} = -R1$, and all other sub-matrix are zero matrix.
+
+% The tableau form in equation \ref{eq:TableauForm} can be further simplified by 
+% equation \ref{eq:F_Form} and \ref{eq:F_Form_sub} to form the $F$ matrix \cite{LOChua}.
+
+% Following equation \ref{eq:F_Form} and \ref{eq:F_Form_sub}, the $F$ matrix of
+% the boost convert circuit is shown in Table \ref{tab:F_matrix_full}.
+
+% \begin{equation}
+% \label{eq:F_Form}
+% \setlength{\arraycolsep}{5pt}
+% \begin{bmatrix}
+%     D_{ay} & 0  & 1 & 0 & D_{ab} & 0 \\
+%     0 & -D_{zb}^t & 0 & 1 & 0 & -D_{ab}^t \\
+%     \hat{F}_{iy} & \hat{F}_{vz} & \hat{F}_{ia} & \hat{F}_{vb} & \hat{F}_{ib} & \hat{F}_{va}\\
+% \end{bmatrix}
+% \begin{bmatrix}
+%     i_y \\ v_z \\ i_a \\ v_b \\ i_b \\ v_a
+% \end{bmatrix}
+% = \mathbf{0}
+% \end{equation}
+
+% \begin{equation}
+% \label{eq:F_Form_sub}
+% \begin{aligned}
+%     \hat{F}_{iy} &= F_{iy} - F_{iz}D_{zy} \\
+%     \hat{F}_{vz} &= F_{vz} + F_{vy}D^t_{zy} \\
+%     \hat{F}_{ib} &= F_{ib} - F_{iz}D_{zb} \\
+%     \hat{F}_{va} &= F_{va} + F_{vy}D^t_{ay} \\
+%     \hat{F}_{ia} &= F_{ia} \\
+%     \hat{F}_{vb} &= F_{vb} \\
+% \end{aligned}
+% \end{equation}
+
+% \begin{table}[htbp]
+% \centering
+
+% \small
+% \setlength{\tabcolsep}{1pt} % Adjusts spacing to fit all 19 columns
+% \caption{F Matrix (Full View)}
+% \label{tab:F_matrix_full}
+% \begin{tabular}{|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+% \hline
+% $\mathbf{I_{R1}}$ & $\mathbf{I_{Vin}}$ & $\mathbf{I_{S1}}$ & $\mathbf{I_{L1}}$ & $\mathbf{I_{D1}}$ & $\mathbf{I_{AMD1}}$ & $\mathbf{V_{VMD1}}$ & $\mathbf{V_{C1}}$ & $\mathbf{V_{VM-VR}}$ & $\mathbf{V_{AM-IL}}$ & $\mathbf{I_{VMD1}}$ & $\mathbf{I_{C1}}$ & $\mathbf{I_{VM-VR}}$ & $\mathbf{I_{AM-IL}}$ & $\mathbf{V_{Vin}}$ & $\mathbf{V_{S1}}$ & $\mathbf{V_{L1}}$ & $\mathbf{V_{D1}}$ & $\mathbf{V_{AMD1}}$ \\ \hline
+% 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 \\ \hline
+% 1 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 1 & -1 & 0 & 0 & 0 & 0 & 0 \\ \hline
+% 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 0 & 0 & 0 & 0 & 0 \\ \hline
+% -1 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 1 & -1 & -1 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+% -1 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & -1 & -1 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+% 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 0 \\ \hline
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 0 & 1 & 1 \\ \hline
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 0 & 1 & 1 \\ \hline
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & -1 & 1 & 1 & 0 & 0 \\ \hline
+% -R1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & -1 & -1 & 0 & 1 & 0 & -1 \\ \hline
+% \end{tabular}
+% \end{table}
+
+% \subsection{Extract Linear System Matrix}
+% At this point, observe that the ordering of the elements within the port variable vector is arbitrary. Consequently, the columns are rearranged into the following order \cite{Massarini921362}:
+
+% \begin{equation}
+% \label{eq:reorder-vector}
+% \left[ \begin{array}{cccccccc} \mathbf{w} &  \tilde{ \mathbf{u}} & \mathbf{s} & \mathbf{y} & \dot{\mathbf{x}}^{(0)} & \mathbf{x}^{(0)} & \mathbf{0} & \mathbf{u} \end{array} \right]^T
+% \end{equation}
+
+% where the constituent vectors are defined as:
+
+% \begin{equation}
+% \begin{aligned}
+% \label{eq:reorder-def}
+% \mathbf{w} &= \left[ \begin{array}{cc} \mathbf{i}_{y} & \mathbf{v}_{z} \end{array} \right]^T \\    
+% \tilde{\mathbf{u}} &= \left[ \begin{array}{cc} \mathbf{i}_{E_i} & \mathbf{v}_{J_i} \end{array} \right]^T \\
+% \mathbf{s} &= \left[ \begin{array}{cc} \mathbf{i}_{ON} & \mathbf{v}_{OFF} \end{array} \right]^T \\
+% \mathbf{y} &= \left[ \begin{array}{cc} \mathbf{i}_{sc} & \mathbf{v}_{oc} \end{array} \right]^T \\
+% \dot{\mathbf{x}}^{(0)} &= \left[ \begin{array}{cc} \dot{\mathbf{v}}_{C} & \dot{\mathbf{i}}_{L} \end{array} \right]^T \\
+% \mathbf{x}^{(0)} &= \left[ \begin{array}{cc} \mathbf{v}_{C} & \mathbf{i}_{L} \end{array} \right]^T \\
+% \mathbf{0} &= \left[ \begin{array}{cccc} \mathbf{v}_{sc} & \mathbf{i}_{oc} & \mathbf{v}_{ON} & \mathbf{i}_{OFF} \end{array} \right]^T \\
+% \mathbf{u} &= \left[ \begin{array}{cc} \mathbf{v}_{E_i} & \mathbf{i}_{J_i} \end{array} \right]^T
+% \end{aligned}
+% \end{equation}
+
+% The proposed structure explicitly orders the locations as follows:
+% (a) response voltage or current variables of non-port elements (subscripts $y$ and $z$ represent the non-port element in tree or cotree);
+% (b) response variables of source ports (subscripts $E_i$ and $J_i$);
+% (c) switching port variables; 
+% (d) output variables; 
+% (e) derivatives of all capacitor voltages and inductor currents; 
+% (f) the capacitor voltages and inductor currents themselves; 
+% (g) zero-valued port variables; and 
+% (h) input source values. After re-ordering the system according to this vector structure, it can be reduced to echelon form.
+
+% After reordering the system according to \eqref{eq:reorder-vector} and applying row-echelon form, the matrix can be expressed as:
+
+% \begin{equation}
+% \label{eq:matrix-system}
+% \left[
+% \begin{array}{cccccccc}
+% \mathbf{T} & \dots & \dots & \dots & \dots & \dots & \dots & \dots \\
+% \mathbf{0} & \mathbf{U} & \dots & \dots & \dots & \dots & \dots & \dots \\
+% \mathbf{0} & \mathbf{0} & \mathbf{S} & \dots & \dots & \dots & \dots & \dots \\
+% \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{Q} & \mathbf{-C_{1}} & \mathbf{-C} & \dots & \mathbf{-D} \\
+% \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{M} & \mathbf{-A} & \dots & \mathbf{-B}
+% \end{array}
+% \right]
+% \left[
+% \begin{array}{c}
+% \mathbf{w} \\
+% \tilde{\mathbf{u}} \\
+% \mathbf{s} \\
+% \mathbf{y} \\
+% \dot{\mathbf{x}}^{(0)} \\
+% \mathbf{x}^{(0)} \\
+% \mathbf{0} \\
+% \mathbf{u}
+% \end{array}
+% \right] = \mathbf{0}
+% \end{equation}
+
+% In \eqref{eq:matrix-system}, the blocks $\mathbf{T}$, $\mathbf{U}$, $\mathbf{S}$, and $\mathbf{Q}$
+% multiply the variable vectors $\mathbf{w}$, $\tilde{\mathbf{u}}$, $\mathbf{s}$, and $\mathbf{y}$,
+% respectively, and the block $\mathbf{M}$ multiplies the vector of time derivatives $\dot{\mathbf{x}}^{(0)}$. 
+
+% If the variables of the circuit elements inside the $n$-port are determined, $\mathbf{T}$ is a nonsingular square block. $\mathbf{U}_\epsilon$, $\mathbf{S}_\epsilon$, $\mathbf{Q}_\epsilon$, and $\mathbf{M}_\epsilon$ may be either square or rectangular blocks. Different cases may occur. For instance, if $\mathbf{U}_\epsilon$, $\mathbf{S}_\epsilon$, $\mathbf{Q}_\epsilon$, and $\mathbf{M}_\epsilon$ are square blocks and there is no equation of the form:
+
+% \begin{equation}
+% \left[ \begin{array}{ccc} 0 & \dots & 0 \end{array} \right] \dot{\mathbf{x}}^{(0)} + \left[ \begin{array}{ccc} 0 & \dots & 0 \end{array} \right] \mathbf{x}^{(0)} + \left[ \begin{array}{ccc} 0 & \dots & 0 \end{array} \right] \mathbf{u} = 0
+% \end{equation}
+
+% then the given network has a unique solution. 
+% By elementary row operations, $\mathbf{Q}$ can be reduced to an identity matrix\cite{Massarini921362}.
+
+% In all the cases in which the state equations exists, $\mathbf{M}$ is obtainable as a square echelon matrix of order equalt to the number
+% of state variables. This block may or may not have zero rows according to the fact that the variables in x may or may not be linearly dependent. 
+% The number of zero rows coresponds to the number of reactive elements for which $V_{c}$ or $I_{l}$
+% are not independent variables. For more detail, see section \ref{sec:handle_dependent_variables}.
+
+% From \ref{eq:matrix-system}, the state-space iteration is defined as 
+% \begin{equation}
+% \label{eq:state-space-iteration}
+% \mathbf{M}  \mathbf{E}   \dot{\mathbf{x}} = \mathbf{A} \mathbf{x} + \mathbf{B} \mathbf{u}
+% \end{equation}
+% with output equation 
+% \begin{equation}
+% \label{eq:state-space-output}
+% \mathbf{y} = \mathbf{C_{1}} E \dot{\mathbf{x}} +  \mathbf{C} \mathbf{x} + \mathbf{D} \mathbf{u}
+% \end{equation}
+% where $\dot{x}$ is the derivatives of state variables and $\mathbf{E}$ 
+% defines the capacitance and inductance values of the reactive elements in the circuit \cite{Li10363677}. 
+% $\mathbf{E}$ is normally a diagonal matrix corresponding to the capacitance and inductance values of the reactive elements in the circuit,
+% with the exception when modeling the mutual inductance between inductors with certain coupling coefficient.
+
+% Back to the boost circuit example, by reordering the column as specified in \ref{eq:reorder-def} and reducing to row-echelon form as in \ref{eq:matrix-system}, 
+% the linear system matrix of the boost converter circuit is obtained as shown in Table \ref{tab:linear_matrix_switch_on_voltage_off} with 
+% $E$ matrix defined as
+% \[E = \begin{bmatrix}
+% L & 0 \\
+% 0 & C
+% \end{bmatrix}\].
+
+% \begin{table}[h]
+% \centering
+% \small
+% \caption{Matrix at Switch On and Diode Off}
+% \label{tab:linear_matrix_switch_on_voltage_off}
+% \setlength{\tabcolsep}{1pt}
+% \begin{tabular}{|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+% \hline
+% \textbf{$I_{R1}$} & \textbf{$I_{Vin}$} & \textbf{$I_{S1}$} & \textbf{$V_{D1}$} & \textbf{$I_{AMD1}$} & \textbf{$I_{AM-IL}$} & \textbf{$V_{VMD1}$} & \textbf{$V_{VM-VR1}$} & \textbf{$V_{L1}$} & \textbf{$I_{C1}$} & \textbf{$I_{L1}$} & \textbf{$V_{C1}$} & \textbf{$V_{S1}$} & \textbf{$I_{D1}$} & \textbf{$V_{AMD1}$} & \textbf{$V_{AM-IL}$} & \textbf{$I_{VMD1}$} & \textbf{$I_{VM-VR}$} & \textbf{$V_{Vin}$} \\ \hline
+
+% \cellcolor{peach}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & $-1/R$ & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & \cellcolor{lightgrey}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & 0 & \cellcolor{softgreen}1 & \cellcolor{softgreen}0 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 0 & 0 & 1 & 0 & 0 & 1 & 0 & 0 \\ \hline
+
+% 0 & 0 & \cellcolor{softgreen}0 & \cellcolor{softgreen}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & -1 & 0 & 1 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}0 & 0 & -1 & 0 & 0 & -1 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}-1 & \cellcolor{midgreen}0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}1 & -1 & 0 & 1 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}-1 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{brightred}1 & \cellcolor{brightred}0 & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}0 & 1 & 0 & 0 & 1 & 0 & 0 & \cellcolor{cyanblue}-1 \\ \hline
+
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{brightred}0 & \cellcolor{brightred}1 & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}$1/R$ & 0 & -1 & 0 & 0 & -1 & 1 & \cellcolor{cyanblue}0 \\ \hline
+% \end{tabular}
+% \end{table}
+
+% \section{Matrix Iteration For Change In Switch or Diode State}
+
+% \begin{table}[h]
+% \centering
+% \small
+% \caption{Matrix With Columns Swapped for Switch S1 OFF and Diode D1 OFF}
+% \label{tab:matrix_initial_swapped}
+% \setlength{\tabcolsep}{1pt}
+% \begin{tabular}{|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+% \hline
+% \textbf{$I_{R1}$} & \textbf{$I_{Vin}$} & \textbf{$V_{S1}$} & \textbf{$V_{D1}$} & \textbf{$I_{AMD1}$} & \textbf{$I_{AM1-IL}$} & \textbf{$V_{VMD1}$} & \textbf{$V_{VM1-VR1}$} & \textbf{$V_{L1}$} & \textbf{$I_{C1}$} & \textbf{$I_{L1}$} & \textbf{$V_{C1}$} & \textbf{$I_{S1}$} & \textbf{$I_{D1}$} & \textbf{$V_{AMD1}$} & \textbf{$V_{AM1-IL}$} & \textbf{$I_{VMD1}$} & \textbf{$I_{VM1-VR}$} & \textbf{$V_{Vin}$} \\ \hline
+
+% \cellcolor{peach}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & -0.2 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & \cellcolor{lightgrey}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & 0 & \cellcolor{softgreen}0 & \cellcolor{softgreen}0 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 0 & 1 & 1 & 0 & 0 & 1 & 0 & 0 \\ \hline
+
+% 0 & 0 & \cellcolor{softgreen}-1 & \cellcolor{softgreen}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 1 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}0 & 0 & -1 & 0 & 0 & -1 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}-1 & \cellcolor{midgreen}0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & -1 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}1 & 0 & 0 & 1 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}-1 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & \cellcolor{brightred}1 & \cellcolor{brightred}0 & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}0 & 0 & 0 & 0 & 1 & 0 & 0 & \cellcolor{cyanblue}-1 \\ \hline
+
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{brightred}0 & \cellcolor{brightred}1 & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}$1/R$ & 0 & -1 & 0 & 0 & -1 & 1 & \cellcolor{cyanblue}0 \\ \hline
+% \end{tabular}
+% \end{table}
+
+% \begin{table}[h]
+% \centering
+% \small
+% \caption{Matrix at Switch Off and Diode Off}
+% \label{tab:matrix_linear_matrix_switch_off_diode_off}
+% \setlength{\tabcolsep}{1pt}
+% \begin{tabular}{|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+% \hline
+% \textbf{$I_{R1}$} & \textbf{$I_{Vin}$} & \textbf{$V_{S1}$} & \textbf{$V_{D1}$} & \textbf{$I_{AMD1}$} & \textbf{$I_{AM1-IL}$} & \textbf{$V_{VMD1}$} & \textbf{$V_{VM1-VR1}$} & \textbf{$V_{L1}$} & \textbf{$I_{C1}$} & \textbf{$I_{L1}$} & \textbf{$V_{C1}$} & \textbf{$I_{S1}$} & \textbf{$I_{D1}$} & \textbf{$V_{AMD1}$} & \textbf{$V_{AM1-IL}$} & \textbf{$I_{VMD1}$} & \textbf{$I_{VM1-VR}$} & \textbf{$V_{Vin}$} \\ \hline
+
+% \cellcolor{peach}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & $-1/R$ & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+
+% 0 & \cellcolor{lightgrey}1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 1 & 0 & 0 & 1 & 0 \\ \hline
+
+% 0 & 0 & \cellcolor{softgreen}1 & \cellcolor{softgreen}0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & -1 \\ \hline
+
+% 0 & 0 & \cellcolor{softgreen}0 & \cellcolor{softgreen}1 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 1 & 0 & 0 & 1 & 1 & 0 & 0 & -1 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}0 & 0 & -1 & 0 & 0 & -1 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}0 & -1 & -1 & 0 & 0 & -1 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{orangeblock}1 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}1 & 0 & 0 & 1 & 1 & 0 & 0 & \cellcolor{lightblue}-1 \\ \hline
+
+% 0 & 0 & 0 & 0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0 & \cellcolor{midgreen}-1 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{lightblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{brightred}0 & \cellcolor{brightred}1 & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}$1/R$ & 0 & -1 & 0 & 0 & -1 & 1 & \cellcolor{cyanblue}0 \\ \hline
+
+% 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \cellcolor{brightred}0 & \cellcolor{brightred}0 & \cellcolor{brightyellow}1 & \cellcolor{brightyellow}0 & -1 & -1 & 0 & 0 & -1 & 0 & \cellcolor{cyanblue}0 \\ \hline
+% \end{tabular}
+% \end{table}
+
+% As indicated in equation \ref{eq:reorder-def}, the $s$ columns represents current switching port states, where
+% port's current indicate the switch is on and port's voltage indicate the switch is off. 
+
+% During the ideal switched network operation, the topology changes affect only the $s$ columns. 
+% Because when an ideal swithc changes from the ON to the OFF state, the corresponding port ceases to be a voltage 
+% port and becomes a current port. This fact implies only an exchange between its port variables comprises in the arrays
+% $s$ and $0$ of \ref{eq:reorder-def}, which in turn involves an exchange in corresponding columns of the matrix.
+
+% Continuing with boost converter example, to transition from S1 On and D1 OFF to S1 OFF and D1 OFF, 
+% one has to first swap the column corresponding to $I_{S1}$ with the column corresponding to $V_{S1}$,
+% see table \ref{tab:matrix_initial_swapped}, and
+% reduce the matrix to row-echelon form, as reflected in table \ref{tab:matrix_linear_matrix_switch_off_diode_off}.
+
+% In table \ref{tab:matrix_linear_matrix_switch_off_diode_off}, the $E$ matrix is the same as before while $M$ matrix is 
+% no longer an identity matrix as the inductor current is no longer an independent variable when both the switch and diode are OFF.
+% To properly handle the scenario of dependent variables in the state-space iteration, refer to section \ref{sec:handle_dependent_variables}.
+
+% While distinguishing between dependent and independent variable is explicit visually,
+% dependent variable if the corresponding row in $M$ matrix is zero and pivot fall in the $x$ columns, the problems turn out to be an
+% assignment problem that can be solved by the Hungarian algorithm can be solved in polynomial time. 
+
+% \section{Handle dependent Variables}
+% \label{sec:handle_dependent_variables}
+
+% As mention in previous section, certain switch topology may lead to dependent state variables. 
+% For the following analysis, let $x_{1}$ represents all \textbf{independent state variables} and $x_{2}$ represents all \textbf{dependent state variables} with
+% $M_{f}$ defined in equation \ref{eq:Mf_def}.
+
+% \begin{equation}
+% \label{eq:Mf_def}
+% {M_{f}} = {M}  {E}
+% \end{equation}
+
+% Then, equation \ref{eq:state-space-iteration} can be rewritten as:
+% \begin{equation}
+% \label{eq:state-space-dependent-expand}
+% \begin{matrix}
+% \begin{bmatrix}
+% {M_{f11}} & {M_{f12}} \\
+% {0} & {0}
+% \end{bmatrix}
+% \begin{bmatrix}
+% \dot{{x}}_{1} \\
+% \dot{{x}}_{2}
+% \end{bmatrix} =
+% \begin{bmatrix}
+% {A_{11}} & {A_{12}} \\
+% {A_{21}} & {A_{22}}
+% \end{bmatrix}
+% \begin{bmatrix}
+% {x}_{1} \\
+% {x}_{2}
+% \end{bmatrix} +
+% \begin{bmatrix}
+% {B_{1}} \\
+% {B_{2}}
+% \end{bmatrix}
+% {u}
+% \end{matrix}
+% \end{equation}
+
+% This gives rise to two sets of equations:
+% \begin{equation}
+% \label{eq:dynamics}
+% \begin{aligned}
+% {M_{f11}} {\dot{x}}_{1} + {M_{f12}} {\dot{x}}_{2} &= {A_{11}} {x}_{1} + {A_{12}} {x}_{2} + {B_{1}} {u} \\
+% \end{aligned}
+% \end{equation}
+
+% \begin{equation}
+% \label{eq:constraints}
+% \begin{aligned}
+% 0 &= {A_{21}} {x}_{1} + {A_{22}} {x}_{2} + {B_{2}} {u} \\
+% \end{aligned}
+% \end{equation}
+
+% When $\mathbf{A_{22}}$ is invertible, $\mathbf{x_{2}}$ can be solved directly as 
+% \begin{equation}
+% \label{eq:dependent_variable_solution}
+% {x_{2}} = - {A_{22}}^{-1} \left( {A_{21}} {x_{1}} + {B_{2}} {u} \right)
+% \end{equation}  
+
+% In scenario when $\mathbf{A_{22}}$ is not invertible, invertibility is still guarantee through exploring the the null-space of ${A_{22}}$ \cite{Li10363677}.
+
+% In addition, by taking the derivative of equation \ref{eq:dependent_variable_solution}, $\dot{{x_{2}}}$ can be expressed as
+% \begin{equation}
+% \label{eq:dependent_variable_derivative_solution}
+% {{\dot{x}_{2}}} = - {A_{22}}^{-1} \left( {A_{21}} {\dot{x}_{1}} + {B_{2}} \dot{{u}} \right)  \approx{ - {A_{22}}^{-1} {A_{21}} {\dot{x}_{1}} }
+% \end{equation}
+
+% assuming the derivative of input $\dot{\mathbf{u}}$ is zero for one step.
+
+% Substituting equation \ref{eq:dependent_variable_solution} and \ref{eq:dependent_variable_derivative_solution} into equation \ref{eq:dynamics}, the state-space iteration can be reformulated as:
+% \begin{equation}
+% \label{eq:dynamics_reduced}
+% (M_{f11} - M_{f12}A_{22}^{-1}A_{21})\dot{x}_1 = (A_{11} - A_{12}A_{22}^{-1}A_{21})x_1 + (B_1 - A_{12}A_{22}^{-1}B_2)u
+% \end{equation}
+% which further simplifies to
+% \begin{equation}
+% \label{eq:dynamics_reduced_simplified}
+% \begin{aligned}
+% A_{11,\text{new}} &=
+% \left(M_{f11} - M_{f12}A_{22}^{-1}A_{21}\right)^{-1}
+% \left(A_{11} - A_{12}A_{22}^{-1}A_{21}\right) \\[6pt]
+% B_{1,\text{new}} &=
+% \left(M_{f11} - M_{f12}A_{22}^{-1}A_{21}\right)^{-1}
+% \left(B_{1} - A_{12}A_{22}^{-1}B_{2}\right) \\[6pt]
+% \dot{x}_{1} &= A_{11,\text{new}} x_{1} + B_{1,\text{new}} u
+% \end{aligned}
+% \end{equation}
+
+% Plugging equation \ref{eq:dynamics_reduced_simplified} into equation \ref{eq:dependent_variable_derivative_solution}, 
+% the dependent variable $\mathbf{{\dot{x}_{2}}}$ can be redefined as 
+% \begin{equation}
+% \label{eq:dependent_variable_solution_final}
+% \begin{aligned}
+% \dot{x}_{2} &= - A_{22}^{-1} A_{21} A_{11, \text{new}} x_{1} - A_{22}^{-1} A_{21} B_{1, \text{new}} u \\
+% \end{aligned}
+% \end{equation}
+
+% Fusing equation \ref{eq:dynamics_reduced_simplified}, \ref{eq:dependent_variable_solution_final}, and \ref{eq:dependent_variable_solution},
+% the new state-space iteration of $\mathbf{\dot{x}}$ can be expressed as 
+% \begin{equation}
+% \label{eq:final_state_space_iteration}
+% \begin{aligned}
+% \begin{bmatrix}
+% \dot{x}_{1} \\
+% \dot{x}_{2}
+% \end{bmatrix} &=
+%  + A_{new} 
+% \begin{bmatrix}
+% x_{1} \\
+% x_{2}
+% \end{bmatrix}
+% + B_{new} u \\
+% A_{new} &= \begin{bmatrix}
+% A_{11, \text{new}} & 0 \\
+% - A_{22}^{-1} A_{21} A_{11, \text{new}} & 0
+% \end{bmatrix} \\
+% B_{new} &=
+% \begin{bmatrix}
+% B_{1, \text{new}} \\
+% - A_{22}^{-1} A_{21} B_{1, \text{new}}
+% \end{bmatrix}\\
+% A_{dependent} &=
+% \begin{bmatrix}
+% I, & 0 \\
+% -A_{22}^{-1} A_{21}, & 0
+% \end{bmatrix}
+% \end{aligned}
+% \end{equation}
+
+% where $A_{dependent}$ defines the relationship between dependent and independent state variables.
+
+% In similar fashion, the output equation \ref{eq:state-space-output} can be reformulated as 
+
+% \begin{equation}
+% \label{eq:output_reduced}
+% \begin{aligned}
+% y&= C_{1} E \dot{x} + C x + D u \\
+% y&= C_{1} E \dot{x} +
+% \begin{bmatrix} C_{01} & C_{02} \end{bmatrix} \begin{bmatrix} x_{1} \\ x_{2} \end{bmatrix} + D u \\
+% y&= C_{1} E \dot{x} + C_{new} x + D_{new} u \\
+% C_{new} &= 
+% \begin{bmatrix}
+%   C_{01}-C_{02} A_{22}^{-1}A_{21} & 0  
+% \end{bmatrix} \\
+% D_{new} &= (D-C_{02} A_{22}^{-1} B_{2}) 
+% \end{aligned}
+% \end{equation}
+
+% which can be further reduced by substituting equation \ref{eq:final_state_space_iteration} as
+% \begin{equation}
+% \label{eq:output_reduced_final}
+% \begin{aligned}
+% y &= C_{1} E \dot{x} + C_{new} x + D_{new} u \\
+% y &=(C_{1} E A_{new} + C_{new} ) x + (C_{1} E B_{new} + D_{new}) u \\ 
+% \end{aligned}
+% \end{equation}
+
+% \section{Diode Toggle Logic}
+% \label{sec:diode_toggle_logic}
+% By using the output equations, it is possible to determine the diode states at each time step. 
+% Under normal opeartion, a diode is on when the voltage across it is positive, and off when the current is positive.
+% However, during the switch transition, the on/off of external switch may cause dependent states, which leads to an impulse response 
+% which also affects the diode state. In addition, due to the inaccuracies of the fixed time step and numerical discretization approach, the switch-value 
+% for the current and next simulation step might be contradicting, causing unnecesary numerical oscillation \cite{DspaceHIL9570187}. 
+
+% While the voltage and current value can be directly obtained from the output equation by looking 
+% at the corresponding voltage/current of the diode based on its current state, the impulse response is 
+% calculated using the following equation:
+% \begin{equation}
+% \label{eq:diode_impulse_response}
+% \begin{aligned}
+% y_{impulse} &= C_{1} E \dot{x} \\  
+% y_{impulse} &= C_{1} E
+% \begin{bmatrix}
+% A_{dependent} - I
+% \end{bmatrix} 
+% x
+% \end{aligned}
+% \end{equation}
+
+% In addition, the prediction for diodes' state at next time step is given by equation \ref{eq:diode_next_state_prediction} using forward Euler method:
+% \begin{equation}
+% \label{eq:diode_next_state_prediction}
+% \begin{aligned}
+% y &= (C_{1} E A_{new}+ C_{new} ) x + (C_{1} E B_{new} + D_{new}) u\\ 
+% \frac{d}{dt} y =  \dot{y} &=  (C_{1} E A_{new}+ C_{new} ) \dot{x} + (C_{1} E B_{new} + D_{new}) \dot{u} \\
+% \dot{y} &\approx  (C_{1} E A_{new}+ C_{new} ) \dot{x} \\
+% y_{next} &\approx \dot{y} \Delta t + y\approx (C_{1} E A_{new}+ C_{new} ) \dot{x} \Delta t \\
+% y_{next} &\approx (C_{1} E A_{new}+ C_{new} ) (A_{new} x + B_{new} u) \Delta t + y \\
+% \end{aligned}
+% \end{equation}
+
+% The final diode state decision is made based on the following logic:
+% \begin{itemize}
+% \item If external switch toggled
+% \subitem if $V_{D_{impulse}} > 0 $: Turn diode ON
+% \subitem else if diode's $I_{D_{impulse}} > 0 $: Turn diode OFF
+% \item else
+% \subitem if diode is currenlty OFF and $V_D > 0 $ and $V_{D_{next}} > 0$  : Turn diode ON
+% \subitem else if diode is currently ON and $I_D > 0 $ and $I_{D_{next}} > 0$ : Turn diode OFF
+% \end{itemize}
+
+% \section{Next State Logic}
+% Given the system is a Linear Time-Invariant (LTI) system during each time step, the next state $\mathbf{x_{k+1}}$ can be
+% calculated as
+% \begin{equation}
+% \label{eq:next_state_calculation}
+% \begin{aligned}
+% x_{k+1} &= e^{A_{new} \Delta t} x_{k} + \int_{0}^{\Delta t} e^{A_{new} \tau} d\tau B_{new} u_{k} \\
+% \end{aligned}
+% \end{equation}
+
+% The discrete-time update equation \ref{eq:next_state_calculation} can be discretize using various numerical integration methods
+% such as forward euler, trapezoidal, pade approximation, etc \cite{Kiffe2018Echtzeitsimulation}.
+
+% With that in mind, the discrete-time state-space iteration can be expressed as
+% \begin{equation}
+% \label{eq:discrete_time_state_space}
+% \begin{aligned}
+% x_{k+1} &= A_{d} A_{dependent} x_{k} + B_{d}  A_{dependent} u_{k} \\
+% y_{impulse} &= C_{1} E A_{new} x_{k}  + C_{1} E B_{new} u_{k} \\
+% y_{natural} &= C_{new} x_{k} + D_{new} u_{k} \\
+% \end{aligned}
+% \end{equation}
+% where $A_{d}$ and $B_{d}$ are the discreted version of $A_{new}$ and $B_{new}$ respectively.
+
+% The logic for the output at each time step:
+% \begin{itemize}
+% \item If external switch toggled or no diode state change:  $y_{next}$ = $y_{impulse}$ + $y_{natural}$
+% \item else : $y_{next}$ = $y_{impulse}$
+% \end{itemize}
+
+\chapter{Research Design and Methods}
+
+This section describes the theory and methodology used in realizing the
+state-space iteration for Hardware-in-the-Loop (HIL) simulation.
+
+\section{Pedagogical Framework and State Space Realization}
+
+While the specific state-space HIL algorithms employed by commercial platforms
+such as PLECS~\cite{PLECSHIL8508021}, dSPACE~\cite{DspaceHIL9570187}, and
+Typhoon~\cite{TyphoonHil9628306} remain proprietary, they generally share a
+common approach: modeling power semiconductor devices as ideal, linear
+switches. Furthermore, these platforms typically convert circuit topologies
+into linear state-space difference equations prior to FPGA deployment.
+
+This work presents a comparable linear state-space algorithm tailored for the
+HIL simulation of power electronic circuits.
+
+\textbf{Pedagogical Note:} To facilitate the derivation of the mathematical framework, we analyze a simple \textbf{Boost Converter} topology (Figure~\ref{fig:boost_converter}) in this chapter. However, the experimental validation chapter utilizes a more complex \textbf{Half-Bridge LLC Resonant Converter}. The methodology derived here is generalizable to the LLC topology.
+
+The Boost circuit comprises an inductor $L$, capacitor $C$, diode $D$, switch
+$S$, and load resistor $R$. The switch $S$ is controlled by a Pulse-Width
+Modulation (PWM) signal with a switching period $T_s$ and duty cycle $D$.
+Selecting the inductor current $i_L$ and capacitor voltage $v_C$ as state
+variables, the component dynamics are governed by the constitutive equations
+$i_C = C \frac{dv_C}{dt}$ and $v_L = L \frac{di_L}{dt}$. The system is driven
+by the input source voltage $V_{in}$.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.8\textwidth]{images/boost}
+    \caption{Boost converter circuit diagram}
+    \label{fig:boost_converter}
+\end{figure}
+
+\section{Topological Representation of Circuit Networks}
+
+To realize the state-space iteration, the physical circuit must first be
+translated into a numerical format suitable for linear algebra operations. This
+is achieved via graph theoretic matrices.
+
+\subsection{Incidence Matrix}
+
+The behavior of any circuit network is governed by three fundamental laws:
+Kirchhoff's Current Law (KCL), Kirchhoff's Voltage Law (KVL), and the specific
+element branch characteristics. To apply these laws within a computational
+framework, the visual topology of the circuit's directed graph $G_d$ must be
+captured by the \textbf{node-branch incidence matrix}.
+
+\textbf{Definition: Incidence Matrix $A_a$.} For a directed graph $G_d$ consisting of $n$ nodes and $b$ branches, the incidence matrix is defined as an $n \times b$ matrix:
+\[
+    A_a = [a_{ij}]
+\]
+where the entries are determined by the orientation of the branches relative to
+the nodes~\cite{LOChua}:
+\[
+    a_{ij} = \begin{cases}
+        1  & \text{if branch } j \text{ is incident at node } i \text{ and directed \textbf{away} from the node} \\
+        -1 & \text{if branch } j \text{ is incident at node } i \text{ and directed \textbf{toward} the node}    \\
+        0  & \text{if branch } j \text{ is not incident at node } i
+    \end{cases}
+\]
+
+Applying this definition to the boost converter circuit in
+Figure~\ref{fig:boost_converter}, we derive the incidence matrix shown in Table
+\ref{tab:incidence_matrix}. Note that additional branches (such as ammeters and
+voltmeters) are included in the topological description.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Incidence Matrix of the Boost Converter Circuit}
+    \label{tab:incidence_matrix}
+    \resizebox{\textwidth}{!}{% Resizes table to fit page width
+        \begin{tabular}{|l|c|c|c|c|c|c|c|c|c|c|}
+            \hline
+            \textbf{Node} & \textbf{Vin} & \textbf{S1} & \textbf{L1} & \textbf{D1} & \textbf{AMD1} & \textbf{VMD1} & \textbf{C1} & \textbf{R1} & \textbf{VM-VR} & \textbf{AM-IL} \\ \hline
+            N1            & 1            & 0           & 1           & 0           & 0             & 0             & 0           & 0           & 0              & 0              \\ \hline
+            N2            & 0            & 1           & 0           & 1           & 0             & 1             & 0           & 0           & 0              & -1             \\ \hline
+            N3            & 0            & 0           & 0           & 0           & -1            & 0             & 1           & 1           & 1              & 0              \\ \hline
+            N4            & 0            & 0           & -1          & 0           & 0             & 0             & 0           & 0           & 0              & 1              \\ \hline
+            NAMD1         & 0            & 0           & 0           & -1          & 1             & -1            & 0           & 0           & 0              & 0              \\ \hline
+        \end{tabular}%
+    }
+\end{table}
+
+The matrix is of shape $(n \times b)$. It should contain $n$ columns of
+linearly independent vectors, which can be realized by finding the pivots of
+the matrix. The incidence matrix columns are then rearranged to have the first
+$n$ columns be linearly independent. The incidence matrix of the boost
+converter circuit happens to already have the first $n$ columns linearly
+independent, thus no rearrangement is needed.
+
+\subsection{Cutset Matrix}
+
+In graph network theory, an edge cutset is any set of edges whose removal
+splits a connected graph into two disconnected components. On page 140 of
+\cite{LOChua}, the cutset matrix is defined as follows:
+
+\textbf{Definition: Cutset Matrix $D_a$.} For a directed graph $G_a$ with $b$ branches and $n_c$ oriented cutsets, we define the cutset matrix to be an $n_c \times b$ matrix:
+\[
+    D_a = [d_{ij}]
+\]
+where
+\[
+    d_{ij} = \begin{cases}
+        1  & \text{if branch } j \text{ is in cutset } i, \text{ and their directions agree}  \\
+        -1 & \text{if branch } j \text{ is in cutset } i, \text{ and their directions oppose} \\
+        0  & \text{if branch } j \text{ is not in cutset } i
+    \end{cases}
+\]
+
+While manual identification is possible, a more systematic approach leveraging
+the incidence matrix is derived in \cite{LOChua}, given by:
+\[  D = A_{T}^{-1} A\]
+where $A_{T}$ is the tree component of the incidence matrix $A$.
+
+Theorem 3-2 of \cite{LOChua} states that any $n$ linearly independent rows of
+the incidence matrix $A$ form a tree of $A$. Thus, by selecting the first $n$
+rows of the incidence matrix $A$ of the boost converter circuit, we can form a
+tree of $A$ and compute the cutset matrix $D$.
+
+The resulting cutset matrix is presented in Table \ref{tab:cutset_matrix}. 
+The first $n$ columns of the cutset matrix is the tree component, while the remaining columns (colored in yellow or green) correspond to the cotree component.
+% Define custom colors
+\definecolor{excelOrange}{RGB}{255, 192, 0}
+\definecolor{excelGreen}{RGB}{146, 208, 80}
+
+\begin{table}[h]
+    \centering
+    \caption{Cutset Matrix of the Boost Converter Circuit}
+    \label{tab:cutset_matrix}
+    \resizebox{\textwidth}{!}{
+        \begin{tabular}{|l|c|c|c|c|c|>{\columncolor{excelOrange}}c|>{\columncolor{excelGreen}}c|>{\columncolor{excelGreen}}c|>{\columncolor{excelGreen}}c|>{\columncolor{excelGreen}}c|>{\columncolor{excelGreen}}c|}
+            \hline
+            \textbf{Node} & \textbf{Vin} & \textbf{S1} & \textbf{L1} & \textbf{D1} & \textbf{AMD1} & \textbf{R1} & \textbf{VMD1} & \textbf{C1} & \textbf{VM-VR} & \textbf{AM-IL} \\ \hline
+            N1            & 1            & 0           & 0           & 0           & 0             & 0           & 0             & 0           & 0               & 1               \\ \hline
+            N2            & 0            & 1           & 0           & 0           & 0             & 1           & 0             & 1           & 1               & -1              \\ \hline
+            N3            & 0            & 0           & 1           & 0           & 0             & 0           & 0             & 0           & 0               & -1              \\ \hline
+            N4            & 0            & 0           & 0           & 1           & 0             & -1          & 1             & -1          & -1              & 0               \\ \hline
+            NAMD1         & 0            & 0           & 0           & 0           & 1             & -1          & 0             & -1          & -1              & 0               \\ \hline
+        \end{tabular}%
+    }
+\end{table}
+
+\section{Automated System Formulation}
+
+
+
+
+% \subsection{Classification of Port and Non-Port Elements}
+% Chua \cite{LOChua} (p. 249) and subsequent work by Massarini
+% \cite{Massarini921362} introduce a distinction between port and non-port
+% elements for network analysis. Port elements are defined to include:
+% \begin{enumerate}
+%     \item All independent voltage and current sources.
+%     \item All ideal switches and diodes.
+%     \item All capacitors and inductors.
+%     \item All output variable sensors, specifically short-circuit (sc) elements like
+%           ammeters and open-circuit (oc) elements like voltmeters, provided they are not
+%           associated with the former port elements.
+% \end{enumerate}
+
+% \subsection{Method of Systematic Elimination}
+% To apply the method of systematic elimination, the cutset matrix is partitioned
+% into four sub-matrices, reflecting the classification of port and non-port
+% elements within the network's topological tree and cotree. 
+
+
+% Let the subscripts
+% $z$ and $y$ denote the non-port branches (including independent and/or
+% controlled sources) located in the tree and cotree, respectively.
+% Correspondingly, the subscripts $a$ and $b$ denote the port branches within the
+% tree and cotree. Under these definitions, the fundamental cutset equations
+% (KCL) are formulated as:
+
+% \begin{equation}
+%     \begin{array}{c}
+%         \hspace{1em} \overbrace{\hphantom{\mathbf{1}_{aa} \quad \mathbf{0}_{az}}}^{\text{Tree}} \hspace{1em} \overbrace{\hphantom{\mathbf{D}_{ay} \quad \mathbf{D}_{ab}}}^{\text{Cotree}} \\
+%         \hspace{0.5em} a \hspace{1.8em} z \hspace{2.2em} y \hspace{1.8em} b                                                                                                               \\
+%         \left[
+%             \begin{array}{cc|cc}
+%                 \mathbf{1}_{aa} & \mathbf{0}_{az} & \mathbf{D}_{ay} & \mathbf{D}_{ab} \\
+%                 \mathbf{0}_{za} & \mathbf{1}_{zz} & \mathbf{D}_{zy} & \mathbf{D}_{zb}
+%             \end{array}
+%             \right]
+%     \end{array}
+%     \begin{bmatrix}
+%         i_a \\
+%         i_z \\
+%         i_y \\
+%         i_b
+%     \end{bmatrix}
+%     =
+%     \begin{bmatrix}
+%         0 \\
+%         0
+%     \end{bmatrix}
+%     \label{eq:cutset_matrix}
+% \end{equation}
+
+% \noindent where the matrix partition explicitly separates the port variables ($a, b$) from the non-port variables ($z, y$) across the tree and cotree structures \cite{LOChua}.
+
+
+
+% In the specific case of the boost converter circuit under analysis, the resistor $R_1$ is identified as the sole non-port element.
+
+% The resulting classification corresponds to the orange (CoTree's port) and green (CoTree's non-port) sections in Table \ref{tab:cutset_matrix}:
+
+% \begin{alignat*}{2}
+%     & \text{Tree: Port Elements(a)}       &&= \{ \mathrm{Vin}, S_1, L_1, D_1, \mathrm{AMD}_1 \} \\
+%     & \text{Cotree: Port Elements(b)}     &&= \{ \mathrm{VMD}_1, C_1, \mathrm{VMVR}, \mathrm{AMIL} \} \\[1em]
+%     & \text{Tree: Non-Port Elements(z)}   &&= \{ \} \\
+%     & \text{Cotree: Non-Port Elements(y)} &&= \{ R_1 \}
+% \end{alignat*}
+
+\subsection{Classification of Port and Non-Port Elements}
+Following the framework established by Chua \cite{LOChua} and Massarini \cite{Massarini921362}, network elements are categorized into \textit{port} and \textit{non-port} elements. Port elements represent the primary dynamic or interface components of the network and are defined to include:
+\begin{enumerate}
+    \item All independent voltage and current sources.
+    \item All ideal switches and diodes.
+    \item All capacitors and inductors.
+    \item Output variable sensors (specifically short-circuit elements like ammeters and open-circuit elements like voltmeters), provided they are distinct from the port elements listed above.
+\end{enumerate}
+All remaining components are classified as non-port elements.
+
+\subsection{Method of Systematic Elimination}
+To apply the method of systematic elimination, the fundamental cutset matrix is partitioned to reflect both the topological structure (tree vs. cotree) and the functional classification (port vs. non-port).
+
+We define the following subscripts to denote specific branch types:
+\begin{itemize}
+    \item $a, b$: Port elements located in the tree and cotree, respectively.
+    \item $z, y$: Non-port elements located in the tree and cotree, respectively.
+\end{itemize}
+
+Under these definitions, the Fundamental Cutset Equations (KCL) are formulated as:
+
+\begin{equation}
+    \renewcommand\arraystretch{1.3} % Adds slight breathing room to the matrix
+    \setlength{\arraycolsep}{4pt}
+    % The overbraces label the columns (Tree vs Cotree)
+    \begin{array}{c}
+        \hspace{0.5em} \overbrace{\hphantom{\mathbf{1}_{aa} \quad \mathbf{0}_{az}}}^{\text{Tree}} \quad \overbrace{\hphantom{\mathbf{D}_{ay} \quad \mathbf{D}_{ab}}}^{\text{Cotree}} \\
+        \left[
+            \begin{array}{cc|cc}
+                \mathbf{1}_{aa} & \mathbf{0}_{az} & \mathbf{D}_{ay} & \mathbf{D}_{ab} \\
+                \mathbf{0}_{za} & \mathbf{1}_{zz} & \mathbf{D}_{zy} & \mathbf{D}_{zb}
+            \end{array}
+        \right]
+    \end{array}
+    \begin{bmatrix}
+        i_a \\
+        i_z \\
+        \hline
+        i_y \\
+        i_b
+    \end{bmatrix}
+    =
+    \begin{bmatrix}
+        \mathbf{0} \\
+        \mathbf{0}
+    \end{bmatrix}
+    \label{eq:cutset_matrix}
+\end{equation}
+
+\noindent This partition explicitly isolates the port variables ($a, b$) from the non-port variables ($z, y$).
+
+For the boost converter circuit under analysis, the resistor $R_1$ is identified as the sole non-port element. The resulting classification of elements into the topological sub-matrices is detailed below:
+
+\begin{alignat*}{3}
+    & \textbf{Tree} \quad && \text{Port Elements } (a) &&= \{ \mathrm{Vin}, S_1, L_1, D_1, \mathrm{AMD}_1 \} \\
+    &                     && \text{Non-Port Elements } (z) &&= \varnothing \\[1em]
+    & \textbf{Cotree} \quad && \text{Port Elements } (b) &&= \{ \mathrm{VMD}_1, C_1, \mathrm{VMVR}, \mathrm{AMIL} \} \\
+    &                       && \text{Non-Port Elements } (y) &&= \{ R_1 \}
+\end{alignat*}
+
+For the boost converter circuit, given there is no non-port element in the tree, the sub-matrices $\mathbf{D}_{zy}$ and $\mathbf{D}_{zb}$ are empty. Thus, the $D_{ay}$ and $D_{ab}$ sub-matrices can be directly extracted from the cutset matrix, which correspond to the orange and green sections shown in Table \ref{tab:cutset_matrix}.
+
+The systematic elimination process begins by forming a tableau form (see page
+261 of \cite{LOChua}):
+
+\begin{equation}
+    \label{eq:TableauForm}
+    \setlength{\arraycolsep}{5pt}
+    \begin{bmatrix}
+        1      & 0      & D_{zy} & 0         & 0      & 0      & D_{zb} & 0         \\
+        0      & 1      & 0      & -D_{zy}^t & 0      & 0      & 0      & -D_{ay}^t \\
+        0      & 0      & D_{ay} & 0         & 1      & 0      & D_{ab} & 0         \\
+        0      & 0      & 0      & -D_{zb}^t & 0      & 1      & 0      & -D_{ab}^t \\
+        F_{iz} & F_{vy} & F_{iy} & F_{vz}    & F_{ia} & F_{vb} & F_{ib} & F_{va}    \\
+    \end{bmatrix}
+    \begin{bmatrix}
+        i_z \\ v_y \\ i_y \\ v_z \\ i_a \\ v_b \\ i_b \\ v_a
+    \end{bmatrix}
+    = \mathbf{0}
+\end{equation}
+
+Note that the first and third rows in equation \ref{eq:TableauForm} are the KCL
+equations, the second and fourth rows are KVL equations, and the last row gives
+the non-port branch characteristics.
+
+For the boost converter circuit, the right vector variable is defined as:
+$i_{z} : \varnothing$, $v_{y}: \{ V_{R1}\}$, $i_{y}: \{ I_{R1}\}$, $v_{z}: \varnothing$,
+$i_{a}: \{ I_{Vin}, I_{S1}, I_{L1}, I_{D1}, I_{AMD1}\}$, $v_{b}: \{ V_{VMD1},
+    V_{C1}, V_{VMVR}, V_{AMIL}\}$, $i_{b}: \{ I_{VMD1}, I_{C1}, I_{VMVR},
+    I_{AMIL}\}$, $v_{a}: \{ V_{Vin}, V_{S1}, V_{L1}, V_{D1}, V_{AMD1}\}$.
+
+The resistor $R_{1}$ is the only non-port element in the boost converter circuit.
+Thus the last row of equation \ref{eq:TableauForm} can be written with Ohm's
+law ($V_{R1} = I_{R1} * R_{1}$), in which $F_{vy} = 1$, $F_{iy} = -R_{1}$, and all
+other sub-matrices are zero.
+
+The tableau form in equation \ref{eq:TableauForm} can be further simplified by
+equation \ref{eq:F_Form} and \ref{eq:F_Form_sub} to form the $F$ matrix
+\cite{LOChua}. Following these equations, the $F$ matrix of the boost converter
+circuit is shown in Table \ref{tab:F_matrix_full}.
+
+\begin{equation}
+    \label{eq:F_Form}
+    \setlength{\arraycolsep}{5pt}
+    \begin{bmatrix}
+        D_{ay}       & 0            & 1            & 0            & D_{ab}       & 0            \\
+        0            & -D_{zb}^t    & 0            & 1            & 0            & -D_{ab}^t    \\
+        \hat{F}_{iy} & \hat{F}_{vz} & \hat{F}_{ia} & \hat{F}_{vb} & \hat{F}_{ib} & \hat{F}_{va} \\
+    \end{bmatrix}
+    \begin{bmatrix}
+        i_y \\ v_z \\ i_a \\ v_b \\ i_b \\ v_a
+    \end{bmatrix}
+    = \mathbf{0}
+\end{equation}
+
+\begin{equation}
+    \label{eq:F_Form_sub}
+    \begin{aligned}
+        \hat{F}_{iy} & = F_{iy} - F_{iz}D_{zy}   \\
+        \hat{F}_{vz} & = F_{vz} + F_{vy}D^t_{zy} \\
+        \hat{F}_{ib} & = F_{ib} - F_{iz}D_{zb}   \\
+        \hat{F}_{va} & = F_{va} + F_{vy}D^t_{ay} \\
+        \hat{F}_{ia} & = F_{ia}                  \\
+        \hat{F}_{vb} & = F_{vb}                  \\
+    \end{aligned}
+\end{equation}
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \setlength{\tabcolsep}{1pt}
+    \caption{F Matrix (Full View)}
+    \label{tab:F_matrix_full}
+    \begin{tabular}{|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+        \hline
+        $\mathbf{I_{R1}}$ & $\mathbf{I_{Vin}}$ & $\mathbf{I_{S1}}$ & $\mathbf{I_{L1}}$ & $\mathbf{I_{D1}}$ & $\mathbf{I_{AMD1}}$ & $\mathbf{V_{VMD1}}$ & $\mathbf{V_{C1}}$ & $\mathbf{V_{VM-VR}}$ & $\mathbf{V_{AM-IL}}$ & $\mathbf{I_{VMD1}}$ & $\mathbf{I_{C1}}$ & $\mathbf{I_{VM-VR}}$ & $\mathbf{I_{AM-IL}}$ & $\mathbf{V_{Vin}}$ & $\mathbf{V_{S1}}$ & $\mathbf{V_{L1}}$ & $\mathbf{V_{D1}}$ & $\mathbf{V_{AMD1}}$ \\ \hline
+        0                 & 1                  & 0                 & 0                 & 0                 & 0                   & 0                   & 0                 & 0                    & 0                    & 0                   & 0                 & 0                    & 1                    & 0                  & 0                 & 0                 & 0                 & 0                   \\ \hline
+        1                 & 0                  & 1                 & 0                 & 0                 & 0                   & 0                   & 0                 & 0                    & 0                    & 0                   & 1                 & 1                    & -1                   & 0                  & 0                 & 0                 & 0                 & 0                   \\ \hline
+        0                 & 0                  & 0                 & 1                 & 0                 & 0                   & 0                   & 0                 & 0                    & 0                    & 0                   & 0                 & 0                    & -1                   & 0                  & 0                 & 0                 & 0                 & 0                   \\ \hline
+        -1                & 0                  & 0                 & 0                 & 1                 & 0                   & 0                   & 0                 & 0                    & 0                    & 1                   & -1                & -1                   & 0                    & 0                  & 0                 & 0                 & 0                 & 0                   \\ \hline
+        -1                & 0                  & 0                 & 0                 & 0                 & 1                   & 0                   & 0                 & 0                    & 0                    & 0                   & -1                & -1                   & 0                    & 0                  & 0                 & 0                 & 0                 & 0                   \\ \hline
+        0                 & 0                  & 0                 & 0                 & 0                 & 0                   & 1                   & 0                 & 0                    & 0                    & 0                   & 0                 & 0                    & 0                    & 0                  & 0                 & 0                 & -1                & 0                   \\ \hline
+        0                 & 0                  & 0                 & 0                 & 0                 & 0                   & 0                   & 1                 & 0                    & 0                    & 0                   & 0                 & 0                    & 0                    & 0                  & -1                & 0                 & 1                 & 1                   \\ \hline
+        0                 & 0                  & 0                 & 0                 & 0                 & 0                   & 0                   & 0                 & 1                    & 0                    & 0                   & 0                 & 0                    & 0                    & 0                  & -1                & 0                 & 1                 & 1                   \\ \hline
+        0                 & 0                  & 0                 & 0                 & 0                 & 0                   & 0                   & 0                 & 0                    & 1                    & 0                   & 0                 & 0                    & 0                    & -1                 & 1                 & 1                 & 0                 & 0                   \\ \hline
+        -R1               & 0                  & 0                 & 0                 & 0                 & 0                   & 0                   & 0                 & 0                    & 0                    & 0                   & 1                 & 0                    & -1                   & -1                 & 0                 & 1                 & 0                 & -1                  \\ \hline
+    \end{tabular}
+\end{table}
+
+\subsection{Extract Linear System Matrix}
+
+At this point, observe that the ordering of the elements within the port
+variable vector is arbitrary. Consequently, the columns are rearranged into the
+following order \cite{Massarini921362}:
+
+\begin{equation}
+    \label{eq:reorder-vector}
+    \left[ \begin{array}{cccccccc} \mathbf{w} &  \tilde{ \mathbf{u}} & \mathbf{s} & \mathbf{y} & \dot{\mathbf{x}}^{(0)} & \mathbf{x}^{(0)} & \mathbf{0} & \mathbf{u} \end{array} \right]^T
+\end{equation}
+
+where the constituent vectors are defined as:
+
+\begin{equation}
+    \begin{aligned}
+        \label{eq:reorder-def}
+        \mathbf{w}             & = \left[ \begin{array}{cc} \mathbf{i}_{y} & \mathbf{v}_{z} \end{array} \right]^T                                          \\
+        \tilde{\mathbf{u}}     & = \left[ \begin{array}{cc} \mathbf{i}_{E_i} & \mathbf{v}_{J_i} \end{array} \right]^T                                      \\
+        \mathbf{s}             & = \left[ \begin{array}{cc} \mathbf{i}_{ON} & \mathbf{v}_{OFF} \end{array} \right]^T                                       \\
+        \mathbf{y}             & = \left[ \begin{array}{cc} \mathbf{i}_{sc} & \mathbf{v}_{oc} \end{array} \right]^T                                        \\
+        \dot{\mathbf{x}}^{(0)} & = \left[ \begin{array}{cc} \dot{\mathbf{v}}_{C} & \dot{\mathbf{i}}_{L} \end{array} \right]^T    \\
+        \mathbf{x}^{(0)}       & = \left[ \begin{array}{cc} \mathbf{v}_{C} & \mathbf{i}_{L} \end{array} \right]^T                                          \\
+        \mathbf{0}             & = \left[ \begin{array}{cccc} \mathbf{v}_{sc} & \mathbf{i}_{oc} & \mathbf{v}_{ON} & \mathbf{i}_{OFF} \end{array} \right]^T \\
+        \mathbf{u}             & = \left[ \begin{array}{cc} \mathbf{v}_{E_i} & \mathbf{i}_{J_i} \end{array} \right]^T
+    \end{aligned}
+\end{equation}
+
+The proposed structure explicitly orders the locations as follows: (a) response
+voltage or current variables of non-port elements; (b) response variables of
+source ports; (c) switching port variables; (d) output variables; (e)
+derivatives of all capacitor voltages and inductor currents; (f) the capacitor
+voltages and inductor currents themselves; (g) zero-valued port variables; and
+(h) input source values\cite{Massarini921362,MassarinStateSpaceSimulation551005,Massarini611264}.
+
+After re-ordering the system according to this vector structure and applying
+row-echelon form reduction, the matrix can be expressed as:
+
+\begin{equation}
+    \label{eq:matrix-system}
+    \left[
+        \begin{array}{cccccccc}
+            \mathbf{T} & \dots      & \dots      & \dots      & \dots           & \dots       & \dots & \dots       \\
+            \mathbf{0} & \mathbf{U} & \dots      & \dots      & \dots           & \dots       & \dots & \dots       \\
+            \mathbf{0} & \mathbf{0} & \mathbf{S} & \dots      & \dots           & \dots       & \dots & \dots       \\
+            \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{Q} & \mathbf{-C_{1}} & \mathbf{-C} & \dots & \mathbf{-D} \\
+            \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{M}      & \mathbf{-A} & \dots & \mathbf{-B}
+        \end{array}
+        \right]
+    \left[
+        \begin{array}{c}
+            \mathbf{w}             \\
+            \tilde{\mathbf{u}}     \\
+            \mathbf{s}             \\
+            \mathbf{y}             \\
+            \dot{\mathbf{x}}^{(0)} \\
+            \mathbf{x}^{(0)}       \\
+            \mathbf{0}             \\
+            \mathbf{u}
+        \end{array}
+        \right] = \mathbf{0}
+\end{equation}
+
+In \eqref{eq:matrix-system}, the blocks $\mathbf{T}$, $\mathbf{U}$,
+$\mathbf{S}$, and $\mathbf{Q}$ multiply the variable vectors $\mathbf{w}$,
+$\tilde{\mathbf{u}}$, $\mathbf{s}$, and $\mathbf{y}$, respectively, and the
+block $\mathbf{M}$ multiplies the vector of time derivatives
+$\dot{\mathbf{x}}^{(0)}$.
+
+If the variables of the circuit elements inside the $n$-port are determined,
+$\mathbf{T}$ is a nonsingular square block. $\mathbf{Q}$ can be reduced to an
+identity matrix by elementary row operations~\cite{Massarini921362}.
+$\mathbf{M}$ is obtainable as a square echelon matrix of order equal to the
+number of state variables. This block may or may not have zero rows according
+to the fact that the variables in $\mathbf{x}$ may or may not be linearly
+dependent. The number of zero rows corresponds to the number of reactive
+elements for which $V_{c}$ or $I_{l}$ are not independent variables.
+
+From \ref{eq:matrix-system}, the state-space iteration is defined as:
+\begin{equation}
+    \label{eq:state-space-iteration}
+    \mathbf{M}  \mathbf{E}   \dot{\mathbf{x}} = \mathbf{A} \mathbf{x} + \mathbf{B} \mathbf{u}
+\end{equation}
+with output equation:
+\begin{equation}
+    \label{eq:state-space-output}
+    \mathbf{y} = \mathbf{C_{1}} E \dot{\mathbf{x}} +  \mathbf{C} \mathbf{x} + \mathbf{D} \mathbf{u}
+\end{equation}
+where $\dot{x}$ is the derivative of the state variables and $\mathbf{E}$ defines the capacitance and inductance values of the reactive elements in the circuit \cite{Li10363677}. $\mathbf{E}$ is typically a diagonal matrix, except when modeling mutual inductance. For the boost converter:
+\[E = \begin{bmatrix}
+        L & 0 \\
+        0 & C
+    \end{bmatrix}\]
+
+The linear system matrix of the boost converter circuit (after reordering and
+row-echelon reduction) is shown in Table
+\ref{tab:linear_matrix_switch_on_voltage_off}.
+
+\definecolor{peach}{RGB}{252, 228, 214}
+\definecolor{lightgrey}{RGB}{231, 230, 230}
+\definecolor{softgreen}{RGB}{226, 239, 218}
+\definecolor{darkred}{RGB}{255, 0, 0}
+\definecolor{orangeblock}{RGB}{255, 192, 0}
+\definecolor{midgreen}{RGB}{146, 208, 80}
+\definecolor{darkblue}{RGB}{0, 32, 96}
+\definecolor{brightred}{RGB}{255, 0, 0}
+\definecolor{brightyellow}{RGB}{255, 255, 0}
+\definecolor{cyanblue}{RGB}{0, 176, 240}
+
+\begin{table}[h]
+    \centering
+    \small
+    \caption{Matrix at Switch On and Diode Off}
+    \label{tab:linear_matrix_switch_on_voltage_off}
+    \setlength{\tabcolsep}{1pt}
+    \begin{tabular}{|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+        \hline
+        \textbf{$I_{R1}$}  & \textbf{$I_{Vin}$}     & \textbf{$I_{S1}$}      & \textbf{$V_{D1}$}      & \textbf{$I_{AMD1}$}  & \textbf{$I_{AM-IL}$} & \textbf{$V_{VMD1}$}  & \textbf{$V_{VM-VR1}$} & \textbf{$V_{L1}$}        & \textbf{$I_{C1}$}        & \textbf{$I_{L1}$}         & \textbf{$V_{C1}$}             & \textbf{$V_{S1}$} & \textbf{$I_{D1}$} & \textbf{$V_{AMD1}$} & \textbf{$V_{AM-IL}$} & \textbf{$I_{VMD1}$} & \textbf{$I_{VM-VR}$} & \textbf{$V_{Vin}$}     \\ \hline
+
+        \cellcolor{peach}1 & 0                      & 0                      & 0                      & 0                    & 0                    & 0                    & 0                     & 0                        & 0                        & 0                         & $-1/R$                        & 0                 & 0                 & 0                   & 0                    & 0                   & 0                    & 0                      \\ \hline
+
+        0                  & \cellcolor{lightgrey}1 & 0                      & 0                      & 0                    & 0                    & 0                    & 0                     & 0                        & 0                        & 1                         & 0                             & 0                 & 0                 & 0                   & 0                    & 0                   & 0                    & 0                      \\ \hline
+
+        0                  & 0                      & \cellcolor{softgreen}1 & \cellcolor{softgreen}0 & 0                    & 0                    & 0                    & 0                     & 0                        & 0                        & -1                        & 0                             & 0                 & 1                 & 0                   & 0                    & 1                   & 0                    & 0                      \\ \hline
+
+        0                  & 0                      & \cellcolor{softgreen}0 & \cellcolor{softgreen}1 & 0                    & 0                    & 0                    & 0                     & 0                        & 0                        & 0                         & 1                             & -1                & 0                 & 1                   & 0                    & 0                   & 0                    & 0                      \\ \hline
+
+        0                  & 0                      & 0                      & 0                      & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0  & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0     & \cellcolor{midgreen}0         & 0                 & -1                & 0                   & 0                    & -1                  & 0                    & \cellcolor{lightblue}0  \\ \hline
+
+        0                  & 0                      & 0                      & 0                      & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0 & \cellcolor{darkred}0  & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}-1    & \cellcolor{midgreen}0         & 0                 & 0                 & 0                   & 0                    & 0                   & 0                    & \cellcolor{lightblue}0  \\ \hline
+
+        0                  & 0                      & 0                      & 0                      & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1 & \cellcolor{darkred}0  & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0     & \cellcolor{midgreen}1         & -1                & 0                 & 1                   & 0                    & 0                   & 0                    & \cellcolor{lightblue}0  \\ \hline
+
+        0                  & 0                      & 0                      & 0                      & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}0 & \cellcolor{darkred}1  & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0     & \cellcolor{midgreen}-1        & 0                 & 0                 & 0                   & 0                    & 0                   & 0                    & \cellcolor{lightblue}0  \\ \hline
+
+        0                  & 0                      & 0                      & 0                      & 0                    & 0                    & 0                    & 0                     & \cellcolor{brightred}1   & \cellcolor{brightred}0   & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}0     & 1                 & 0                 & 0                   & 1                    & 0                   & 0                    & \cellcolor{cyanblue}-1 \\ \hline
+
+        0                  & 0                      & 0                      & 0                      & 0                    & 0                    & 0                    & 0                     & \cellcolor{brightred}0   & \cellcolor{brightred}1   & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}$1/R$ & 0                 & -1                & 0                   & 0                    & -1                  & 1                    & \cellcolor{cyanblue}0  \\ \hline
+    \end{tabular}
+\end{table}
+
+\section{Handling Topology Changes}
+
+As indicated in equation \ref{eq:reorder-def}, the $s$ columns represent
+current switching port states, where the port's current indicates the switch is
+ON and the port's voltage indicates the switch is OFF.
+
+During ideal switched network operation, topology changes affect only the $s$
+columns. When an ideal switch changes from the ON to the OFF state, the
+corresponding port ceases to be a voltage port and becomes a current port. This
+implies an exchange between its port variables in the arrays $s$ and $0$ of
+\ref{eq:reorder-def}, which involves an exchange in corresponding columns of
+the matrix.
+
+Continuing with the boost converter example, to transition from S1 ON / D1 OFF
+to S1 OFF / D1 OFF, one must first swap the column corresponding to $I_{S1}$
+with the column corresponding to $V_{S1}$ (see Table
+\ref{tab:matrix_initial_swapped}). The matrix is then reduced to row-echelon
+form, as reflected in Table
+\ref{tab:matrix_linear_matrix_switch_off_diode_off}.
+
+\begin{table}[h]
+    \centering
+    \small
+    \caption{Matrix With Columns Swapped for Switch S1 OFF and Diode D1 OFF}
+    \label{tab:matrix_initial_swapped}
+    \setlength{\tabcolsep}{1pt}
+    \begin{tabular}{|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+        \hline
+        \textbf{$I_{R1}$}  & \textbf{$I_{Vin}$}     & \textbf{$V_{S1}$}       & \textbf{$V_{D1}$}      & \textbf{$I_{AMD1}$}  & \textbf{$I_{AM1-IL}$} & \textbf{$V_{VMD1}$}  & \textbf{$V_{VM1-VR1}$} & \textbf{$V_{L1}$}        & \textbf{$I_{C1}$}        & \textbf{$I_{L1}$}         & \textbf{$V_{C1}$}             & \textbf{$I_{S1}$} & \textbf{$I_{D1}$} & \textbf{$V_{AMD1}$} & \textbf{$V_{AM1-IL}$} & \textbf{$I_{VMD1}$} & \textbf{$I_{VM1-VR}$} & \textbf{$V_{Vin}$}     \\ \hline
+
+        \cellcolor{peach}1 & 0                      & 0                       & 0                      & 0                    & 0                     & 0                    & 0                      & 0                        & 0                        & 0                         & -0.2                          & 0                 & 0                 & 0                   & 0                     & 0                   & 0                     & 0                      \\ \hline
+
+        0                  & \cellcolor{lightgrey}1 & 0                       & 0                      & 0                    & 0                     & 0                    & 0                      & 0                        & 0                        & 1                         & 0                             & 0                 & 0                 & 0                   & 0                     & 0                   & 0                     & 0                      \\ \hline
+
+        0                  & 0                      & \cellcolor{softgreen}0  & \cellcolor{softgreen}0 & 0                    & 0                     & 0                    & 0                      & 0                        & 0                        & -1                        & 0                             & 1                 & 1                 & 0                   & 0                     & 1                   & 0                     & 0                      \\ \hline
+
+        0                  & 0                      & \cellcolor{softgreen}-1 & \cellcolor{softgreen}1 & 0                    & 0                     & 0                    & 0                      & 0                        & 0                        & 0                         & 1                             & 0                 & 0                 & 1                   & 0                     & 0                   & 0                     & 0                      \\ \hline
+
+        0                  & 0                      & 0                       & 0                      & \cellcolor{darkred}1 & \cellcolor{darkred}0  & \cellcolor{darkred}0 & \cellcolor{darkred}0   & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0     & \cellcolor{midgreen}0         & 0                 & -1                & 0                   & 0                     & -1                  & 0                     & \cellcolor{lightblue}0  \\ \hline
+
+        0                  & 0                      & 0                       & 0                      & \cellcolor{darkred}0 & \cellcolor{darkred}1  & \cellcolor{darkred}0 & \cellcolor{darkred}0   & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}-1    & \cellcolor{midgreen}0         & 0                 & 0                 & 0                   & 0                     & 0                   & 0                     & \cellcolor{lightblue}0  \\ \hline
+
+        0                  & 0                      & -1                      & 0                      & \cellcolor{darkred}0 & \cellcolor{darkred}0  & \cellcolor{darkred}1 & \cellcolor{darkred}0   & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0     & \cellcolor{midgreen}1         & 0                 & 0                 & 1                   & 0                     & 0                   & 0                     & \cellcolor{lightblue}0  \\ \hline
+
+        0                  & 0                      & 0                       & 0                      & \cellcolor{darkred}0 & \cellcolor{darkred}0  & \cellcolor{darkred}0 & \cellcolor{darkred}1   & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0     & \cellcolor{midgreen}-1        & 0                 & 0                 & 0                   & 0                     & 0                   & 0                     & \cellcolor{lightblue}0  \\ \hline
+
+        0                  & 0                      & 1                       & 0                      & 0                    & 0                     & 0                    & 0                      & \cellcolor{brightred}1   & \cellcolor{brightred}0   & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}0     & 0                 & 0                 & 0                   & 1                     & 0                   & 0                     & \cellcolor{cyanblue}-1 \\ \hline
+
+        0                  & 0                      & 0                       & 0                      & 0                    & 0                     & 0                    & 0                      & \cellcolor{brightred}0   & \cellcolor{brightred}1   & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}$1/R$ & 0                 & -1                & 0                   & 0                     & -1                  & 1                     & \cellcolor{cyanblue}0  \\ \hline
+    \end{tabular}
+\end{table}
+
+\begin{table}[h]
+    \centering
+    \small
+    \caption{Matrix at Switch Off and Diode Off}
+    \label{tab:matrix_linear_matrix_switch_off_diode_off}
+    \setlength{\tabcolsep}{1pt}
+    \begin{tabular}{|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+        \hline
+        \textbf{$I_{R1}$}  & \textbf{$I_{Vin}$}     & \textbf{$V_{S1}$}      & \textbf{$V_{D1}$}      & \textbf{$I_{AMD1}$}  & \textbf{$I_{AM1-IL}$} & \textbf{$V_{VMD1}$}  & \textbf{$V_{VM1-VR1}$} & \textbf{$V_{L1}$}        & \textbf{$I_{C1}$}        & \textbf{$I_{L1}$}         & \textbf{$V_{C1}$}             & \textbf{$I_{S1}$} & \textbf{$I_{D1}$} & \textbf{$V_{AMD1}$} & \textbf{$V_{AM1-IL}$} & \textbf{$I_{VMD1}$} & \textbf{$I_{VM1-VR}$} & \textbf{$V_{Vin}$}     \\ \hline
+
+        \cellcolor{peach}1 & 0                      & 0                      & 0                      & 0                    & 0                     & 0                    & 0                      & 0                        & 0                        & 0                         & $-1/R$                        & 0                 & 0                 & 0                   & 0                     & 0                   & 0                     & 0                      \\ \hline
+
+        0                  & \cellcolor{lightgrey}1 & 0                      & 0                      & 0                    & 0                     & 0                    & 0                      & 0                        & 0                        & 0                         & 0                             & 0                 & 1                 & 1                   & 0                     & 0                   & 1                     & 0                      \\ \hline
+
+        0                  & 0                      & \cellcolor{softgreen}1 & \cellcolor{softgreen}0 & 0                    & 0                     & 0                    & 0                      & 1                        & 0                        & 0                         & 0                             & 0                 & 0                 & 0                   & 1                     & 0                   & 0                     & -1                     \\ \hline
+
+        0                  & 0                      & \cellcolor{softgreen}0 & \cellcolor{softgreen}1 & 0                    & 0                     & 0                    & 0                      & 1                        & 0                        & 0                         & 1                             & 0                 & 0                 & 1                   & 1                     & 0                   & 0                     & -1                     \\ \hline
+
+        0                  & 0                      & 0                      & 0                      & \cellcolor{darkred}1 & \cellcolor{darkred}0  & \cellcolor{darkred}0 & \cellcolor{darkred}0   & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0     & \cellcolor{midgreen}0         & 0                 & -1                & 0                   & 0                     & -1                  & 0                     & \cellcolor{lightblue}0  \\ \hline
+
+        0                  & 0                      & 0                      & 0                      & \cellcolor{darkred}0 & \cellcolor{darkred}1  & \cellcolor{darkred}0 & \cellcolor{darkred}0   & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0     & \cellcolor{midgreen}0         & -1                & -1                & 0                   & 0                     & -1                  & 0                     & \cellcolor{lightblue}0  \\ \hline
+
+        0                  & 0                      & 0                      & 0                      & \cellcolor{darkred}0 & \cellcolor{darkred}0  & \cellcolor{darkred}1 & \cellcolor{darkred}0   & \cellcolor{orangeblock}1 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0     & \cellcolor{midgreen}1         & 0                 & 0                 & 1                   & 1                     & 0                   & 0                     & \cellcolor{lightblue}-1 \\ \hline
+
+        0                  & 0                      & 0                      & 0                      & \cellcolor{darkred}0 & \cellcolor{darkred}0  & \cellcolor{darkred}0 & \cellcolor{darkred}1   & \cellcolor{orangeblock}0 & \cellcolor{orangeblock}0 & \cellcolor{midgreen}0     & \cellcolor{midgreen}-1        & 0                 & 0                 & 0                   & 0                     & 0                   & 0                     & \cellcolor{lightblue}0  \\ \hline
+
+        0                  & 0                      & 0                      & 0                      & 0                    & 0                     & 0                    & 0                      & \cellcolor{brightred}0   & \cellcolor{brightred}1   & \cellcolor{brightyellow}0 & \cellcolor{brightyellow}$1/R$ & 0                 & -1                & 0                   & 0                     & -1                  & 1                     & \cellcolor{cyanblue}0  \\ \hline
+
+        0                  & 0                      & 0                      & 0                      & 0                    & 0                     & 0                    & 0                      & \cellcolor{brightred}0   & \cellcolor{brightred}0   & \cellcolor{brightyellow}1 & \cellcolor{brightyellow}0     & -1                & -1                & 0                   & 0                     & -1                  & 0                     & \cellcolor{cyanblue}0  \\ \hline
+    \end{tabular}
+\end{table}
+
+In Table \ref{tab:matrix_linear_matrix_switch_off_diode_off}, the $M$ matrix is
+no longer an identity matrix as the inductor current is no longer an
+independent variable when both the switch and diode are OFF. While some
+dependent and independent variables are visually explicit (a dependent variable
+has a corresponding zero row in the $M$ matrix with its pivot falling in the x
+columns, and an independent variable may correspond to a row with a single
+non-zero entry), complex circuit topologies often result in rows with multiple
+non-zero entries, creating ambiguity in variable assignment.
+
+To resolve this consistently, the problem is formulated as a maximum bipartite
+matching problem. We construct a bipartite graph where one set of nodes
+represents the ambiguous rows of the $M$ matrix, and the other set represents
+the candidate state variables (columns) that have non-zero coefficients in
+those rows. An edge exists between a row and a column if the corresponding
+matrix entry is non-zero. By defining a cost matrix based on these connections,
+we utilize the Hungarian algorithm (linear sum assignment) to find a globally
+optimal assignment that maps each unambiguous row to a unique independent state
+variable. This guarantees that every independent state is accounted for without
+conflict, leaving the remaining unassigned variables as dependent states
+solvable in polynomial time.
+\section{Handling Degenerate Networks and Impulsive Modes}
+\label{sec:handle_dependent_variables}
+
+As mentioned in the previous section, certain switch topologies may lead to
+dependent state variables. For the following analysis, let $x_{1}$ represent
+all \textbf{independent state variables} and $x_{2}$ represent all
+\textbf{dependent state variables} with $M_{f}$ defined in equation
+\ref{eq:Mf_def}.
+
+\begin{equation}
+    \label{eq:Mf_def}
+    {M_{f}} = {M}  {E}
+\end{equation}
+
+Then, equation \ref{eq:state-space-iteration} can be rewritten as:
+\begin{equation}
+    \label{eq:state-space-dependent-expand}
+    \begin{matrix}
+        \begin{bmatrix}
+            {M_{f11}} & {M_{f12}} \\
+            {0}       & {0}
+        \end{bmatrix}
+        \begin{bmatrix}
+            \dot{{x}}_{1} \\
+            \dot{{x}}_{2}
+        \end{bmatrix} =
+        \begin{bmatrix}
+            {A_{11}} & {A_{12}} \\
+            {A_{21}} & {A_{22}}
+        \end{bmatrix}
+        \begin{bmatrix}
+            {x}_{1} \\
+            {x}_{2}
+        \end{bmatrix} +
+        \begin{bmatrix}
+            {B_{1}} \\
+            {B_{2}}
+        \end{bmatrix}
+        {u}
+    \end{matrix}
+\end{equation}
+
+This gives rise to two sets of equations:
+\begin{equation}
+    \label{eq:dynamics}
+    \begin{aligned}
+        {M_{f11}} {\dot{x}}_{1} + {M_{f12}} {\dot{x}}_{2} & = {A_{11}} {x}_{1} + {A_{12}} {x}_{2} + {B_{1}} {u} \\
+    \end{aligned}
+\end{equation}
+
+\begin{equation}
+    \label{eq:constraints}
+    \begin{aligned}
+        0 & = {A_{21}} {x}_{1} + {A_{22}} {x}_{2} + {B_{2}} {u} \\
+    \end{aligned}
+\end{equation}
+
+When $\mathbf{A_{22}}$ is invertible, $\mathbf{x_{2}}$ can be solved directly
+as:
+\begin{equation}
+    \label{eq:dependent_variable_solution}
+    {x_{2}} = - {A_{22}}^{-1} \left( {A_{21}} {x_{1}} + {B_{2}} {u} \right)
+\end{equation}
+
+The invertibility of $\mathbf{A_{22}}$ is guaranteed by the fact that the dependent variables
+are defined as the pivot variables that fell in the x columns during row reduction, 
+which ensures that the corresponding rows in the $M$ matrix are zero rows.
+This means that the dependent variables are not associated with any time derivatives, 
+and their values are determined solely by the algebraic constraints defined by $\mathbf{A_{22}}$.
+
+% In scenarios where $\mathbf{A_{22}}$ is not invertible, invertibility is still
+% guaranteed through exploring the null-space of ${A_{22}}$ \cite{Li10363677}.
+
+In addition, by taking the derivative of equation
+\ref{eq:dependent_variable_solution}, $\dot{{x}}_{2}$ can be expressed as:
+\begin{equation}
+    \label{eq:dependent_variable_derivative_solution}
+    {{\dot{x}_{2}}} = - {A_{22}}^{-1} \left( {A_{21}} {\dot{x}_{1}} + {B_{2}} \dot{{u}} \right)  \approx{ - {A_{22}}^{-1} {A_{21}} {\dot{x}_{1}} }
+\end{equation}
+assuming the derivative of input $\dot{\mathbf{u}}$ is zero for one step.
+
+Substituting equations \ref{eq:dependent_variable_solution} and
+\ref{eq:dependent_variable_derivative_solution} into equation
+\ref{eq:dynamics}, the state-space iteration can be reformulated as:
+\begin{equation}
+    \label{eq:dynamics_reduced}
+    (M_{f11} - M_{f12}A_{22}^{-1}A_{21})\dot{x}_1 = (A_{11} - A_{12}A_{22}^{-1}A_{21})x_1 + (B_1 - A_{12}A_{22}^{-1}B_2)u
+\end{equation}
+which further simplifies to:
+\begin{equation}
+    \label{eq:dynamics_reduced_simplified}
+    \begin{aligned}
+        A_{11,\text{new}} & =
+        \left(M_{f11} - M_{f12}A_{22}^{-1}A_{21}\right)^{-1}
+        \left(A_{11} - A_{12}A_{22}^{-1}A_{21}\right)                      \\[6pt]
+        B_{1,\text{new}}  & =
+        \left(M_{f11} - M_{f12}A_{22}^{-1}A_{21}\right)^{-1}
+        \left(B_{1} - A_{12}A_{22}^{-1}B_{2}\right)                        \\[6pt]
+        \dot{x}_{1}       & = A_{11,\text{new}} x_{1} + B_{1,\text{new}} u
+    \end{aligned}
+\end{equation}
+
+Plugging equation \ref{eq:dynamics_reduced_simplified} into equation
+\ref{eq:dependent_variable_derivative_solution}, the dependent variable
+$\mathbf{{\dot{x}_{2}}}$ can be redefined as:
+\begin{equation}
+    \label{eq:dependent_variable_solution_final}
+    \begin{aligned}
+        \dot{x}_{2} & = - A_{22}^{-1} A_{21} A_{11, \text{new}} x_{1} - A_{22}^{-1} A_{21} B_{1, \text{new}} u \\
+    \end{aligned}
+\end{equation}
+
+Fusing equations \ref{eq:dynamics_reduced_simplified},
+\ref{eq:dependent_variable_solution_final}, and
+\ref{eq:dependent_variable_solution}, the new state-space iteration of
+$\mathbf{\dot{x}}$ can be expressed as:
+\begin{equation}
+    \label{eq:final_state_space_iteration}
+    \begin{aligned}
+        \begin{bmatrix}
+            \dot{x}_{1} \\
+            \dot{x}_{2}
+        \end{bmatrix} & =
+        A_{new}
+        \begin{bmatrix}
+            x_{1} \\
+            x_{2}
+        \end{bmatrix}
+        + B_{new} u                                                                  \\
+        A_{new}         & = \begin{bmatrix}
+                                A_{11, \text{new}}                      & 0 \\
+                                - A_{22}^{-1} A_{21} A_{11, \text{new}} & 0
+                            \end{bmatrix} \\
+        B_{new}         & =
+        \begin{bmatrix}
+            B_{1, \text{new}} \\
+            - A_{22}^{-1} A_{21} B_{1, \text{new}}
+        \end{bmatrix}
+    \end{aligned}
+\end{equation}
+
+Equations \ref{eq:dependent_variable_derivative_solution} to
+\ref{eq:final_state_space_iteration} describe how the state moves
+\emph{between} switching instants, while the constraint
+\ref{eq:constraints} holds. They do not say which state the system starts
+from after a switch or diode changes state; that is derived in
+Section~\ref{sec:state_reset}.
+
+In similar fashion, the output equation \ref{eq:state-space-output} can be
+reformulated as:
+
+\begin{equation}
+    \label{eq:output_reduced}
+    \begin{aligned}
+        y       & = C_{1} E \dot{x} + C x + D u                                                          \\
+        y       & = C_{1} E \dot{x} +
+        \begin{bmatrix} C_{01} & C_{02} \end{bmatrix} \begin{bmatrix} x_{1} \\ x_{2} \end{bmatrix} + D u \\
+        y       & = C_{1} E \dot{x} + C_{new} x + D_{new} u                                              \\
+        C_{new} & =
+        \begin{bmatrix}
+            C_{01}-C_{02} A_{22}^{-1}A_{21} & 0
+        \end{bmatrix}                                                              \\
+        D_{new} & = (D-C_{02} A_{22}^{-1} B_{2})
+    \end{aligned}
+\end{equation}
+
+The term $C_{1}E\dot{x}$ is the part of an output that depends on the
+derivatives of the states, for example the voltage across an inductor or the
+current through a capacitor. Between switching instants it is finite and is
+evaluated with \ref{eq:final_state_space_iteration}; it is therefore always
+part of the output. At a topology change the state jumps from $x^{-}$ to
+$x^{+}$ (Section~\ref{sec:state_reset}), and the same term contributes an
+impulse of area $C_{1}E\left(x^{+}-x^{-}\right)$, which is what the diode
+logic of Section~\ref{sec:diode_toggle_logic} examines.
+
+The output can be further reduced by substituting equation
+\ref{eq:final_state_space_iteration} as:
+\begin{equation}
+    \label{eq:output_reduced_final}
+    \begin{aligned}
+        y & = C_{1} E \dot{x} + C_{new} x + D_{new} u                       \\
+        y & = Y_{impulse} + Y_{natural}                                      \\
+        y_{impulse} & = C_{1} E A_{new} x_{k}  + C_{1} E B_{new} u_{k}         \\
+        y_{natural} & = C_{new} x_{k} + D_{new} u_{k}                          \\
+    \end{aligned}
+\end{equation}
+
+\section{State Reset at a Topology Change}
+\label{sec:state_reset}
+
+When a switch or diode changes state at time $t_{sw}$, the state $x^{-}$
+reached just before $t_{sw}$ was produced by the \emph{old} topology. It
+satisfies the old constraint rows, but in general not the constraint
+\ref{eq:constraints} of the new topology. All matrices in this section belong
+to the new topology. The state must then jump to a value $x^{+}$ that the new
+topology allows. This section derives $x^{+}$.
+
+\subsection{How far the arriving state is from the new constraint}
+Substituting $x^{-}$ into the right-hand side of \ref{eq:constraints} gives the
+residual
+\begin{equation}
+    \label{eq:reset_residual}
+    r = A_{21} x_{1}^{-} + A_{22} x_{2}^{-} + B_{2} u .
+\end{equation}
+If $r = 0$, the arriving state is already consistent and nothing jumps. If
+$r \neq 0$, write the jump as $x^{+} = x^{-} + \Delta x$ with
+$\Delta x = (\Delta x_{1}, \Delta x_{2})$. There are $n = n_{1} + n_{2}$
+unknowns, so $n$ equations are needed.
+
+\subsection{First condition: the new state satisfies the constraint}
+Requiring \ref{eq:constraints} to hold for $x^{+}$ and replacing $x^{+}$ by
+$x^{-} + \Delta x$ gives
+\begin{equation}
+    \begin{aligned}
+        0 & = A_{21}\left(x_{1}^{-}+\Delta x_{1}\right) + A_{22}\left(x_{2}^{-}+\Delta x_{2}\right) + B_{2} u \\
+          & = r + A_{21}\Delta x_{1} + A_{22}\Delta x_{2},
+    \end{aligned}
+\end{equation}
+so that
+\begin{equation}
+    \label{eq:reset_dx2}
+    \Delta x_{2} = -A_{22}^{-1}\left(A_{21}\Delta x_{1} + r\right).
+\end{equation}
+These are $n_{2}$ equations. They fix $\Delta x_{2}$ once $\Delta x_{1}$ is
+known, but say nothing about $\Delta x_{1}$ itself.
+
+\subsection{Second condition: charge and flux linkage are conserved}
+The remaining $n_{1}$ equations come from the dynamic rows
+\ref{eq:dynamics}. Let the switching act over a short interval
+$[t_{sw}, t_{sw}+\varepsilon]$ and integrate \ref{eq:dynamics} over it. On the
+left, $M_{f11}$ and $M_{f12}$ are constant, so
+\begin{equation}
+    \int_{t_{sw}}^{t_{sw}+\varepsilon}\left(M_{f11}\dot{x}_{1} + M_{f12}\dot{x}_{2}\right)dt
+    \;\xrightarrow{\;\varepsilon\to 0\;}\; M_{f11}\Delta x_{1} + M_{f12}\Delta x_{2}.
+\end{equation}
+This does not vanish: $\dot{x}$ is a spike of height about
+$\Delta x/\varepsilon$ and width $\varepsilon$, whose area stays $\Delta x$.
+On the right, the row reduction has eliminated every switch, diode and meter
+quantity, so the integrand contains only states and inputs. They may step but
+stay finite, bounded by some $F$ on the interval, hence
+\begin{equation}
+    \left|\int_{t_{sw}}^{t_{sw}+\varepsilon}\left(A_{11}x_{1} + A_{12}x_{2} + B_{1}u\right)dt\right|
+    \le F\varepsilon \;\xrightarrow{\;\varepsilon\to 0\;}\; 0 .
+\end{equation}
+Therefore
+\begin{equation}
+    \label{eq:reset_conservation}
+    M_{f11}\Delta x_{1} + M_{f12}\Delta x_{2} = 0
+    \quad\Longleftrightarrow\quad
+    M_{f11}x_{1}^{+} + M_{f12}x_{2}^{+} = M_{f11}x_{1}^{-} + M_{f12}x_{2}^{-}.
+\end{equation}
+Because $M_{f} = ME$ and $E$ holds the capacitances and (mutual) inductances,
+each row of $M_{f}x$ is a sum of capacitor charges or of inductor flux
+linkages. Equation \ref{eq:reset_conservation} therefore states that these
+charges and flux linkages are the same just after the switching instant as
+just before it, which is the classical conservation law for ideal switching
+networks~\cite{Massarini921362, PLECSAlgorithm794588}. The impulsive switch
+current only moves charge between states; it cannot create or destroy it.
+The argument assumes the states remain finite through the switching instant,
+which holds for the index-1 networks the method already requires.
+
+\subsection{Solving for the new state}
+Substituting \ref{eq:reset_dx2} into \ref{eq:reset_conservation} and
+collecting the $\Delta x_{1}$ terms gives
+\begin{equation}
+    \left(M_{f11} - M_{f12}A_{22}^{-1}A_{21}\right)\Delta x_{1} = M_{f12}A_{22}^{-1} r .
+\end{equation}
+The matrix on the left is
+$S = M_{f11} - M_{f12}A_{22}^{-1}A_{21}$, the same matrix that multiplies
+$\dot{x}_{1}$ in \ref{eq:dynamics_reduced} and is inverted in
+\ref{eq:dynamics_reduced_simplified}. Hence
+$\Delta x_{1} = S^{-1}M_{f12}A_{22}^{-1} r$. Adding $\Delta x_{1}$ to
+$x_{1}^{-}$, replacing $r$ by \ref{eq:reset_residual} and using
+$I + S^{-1}M_{f12}A_{22}^{-1}A_{21} = S^{-1}\left(S + M_{f12}A_{22}^{-1}A_{21}\right) = S^{-1}M_{f11}$
+yields
+\begin{equation}
+    \label{eq:reset_solution}
+    \begin{aligned}
+        x_{1}^{+} & = S^{-1}\left(M_{f11}x_{1}^{-} + M_{f12}x_{2}^{-} + M_{f12}A_{22}^{-1}B_{2}u\right), \\
+        x_{2}^{+} & = -A_{22}^{-1}\left(A_{21}x_{1}^{+} + B_{2}u\right).
+    \end{aligned}
+\end{equation}
+The same result follows directly from \ref{eq:reset_conservation}: replacing
+$x_{2}^{+}$ by the second line turns its left-hand side into
+$S x_{1}^{+} - M_{f12}A_{22}^{-1}B_{2}u$.
+
+In matrix form the reset is
+\begin{equation}
+    \label{eq:reset_matrix}
+    \begin{aligned}
+        x^{+} & = J x^{-} + K u,                                                                               \\
+        J     & = \begin{bmatrix}
+                      S^{-1}M_{f11}                    & S^{-1}M_{f12}                    \\
+                      -A_{22}^{-1}A_{21}S^{-1}M_{f11} & -A_{22}^{-1}A_{21}S^{-1}M_{f12}
+                  \end{bmatrix}, \quad
+        K = \begin{bmatrix}
+                S^{-1}M_{f12}A_{22}^{-1}B_{2} \\
+                -A_{22}^{-1}\left(A_{21}S^{-1}M_{f12}A_{22}^{-1} + I\right)B_{2}
+            \end{bmatrix}.
+    \end{aligned}
+\end{equation}
+$J$ and $K$ depend only on the topology and are precomputed with the other
+matrices. They satisfy $J^{2} = J$ and $JK = 0$: applying the reset to a state
+that is already consistent ($r = 0$) leaves it unchanged, so the reset can be
+applied at every time step without testing whether the topology changed.
+
+\subsection{Relation to keeping the independent states}
+A simpler rule keeps the independent states and recomputes the dependent ones
+from them, $x_{1}^{+} = x_{1}^{-}$ and
+$x_{2}^{+} = -A_{22}^{-1}A_{21}x_{1}^{-}$, i.e.
+\begin{equation}
+    \label{eq:A_dependent}
+    x^{+} = A_{dependent}\, x^{-}, \qquad
+    A_{dependent} = \begin{bmatrix} I & 0 \\ -A_{22}^{-1}A_{21} & 0 \end{bmatrix}.
+\end{equation}
+This is what one obtains by integrating the reduced model
+\ref{eq:dynamics_reduced} across $t_{sw}$. That step is not valid: the reduced
+model is built from \ref{eq:dependent_variable_derivative_solution}, the time
+derivative of the constraint, and differentiating the constraint requires it
+to hold on both sides of the instant, which it does not when $r \neq 0$.
+Equation \ref{eq:reset_solution} shows that $\Delta x_{1} = 0$ only when
+$M_{f12}A_{22}^{-1}r = 0$, in practice when $M_{f12} = 0$, i.e.\ when the
+kept and the overwritten states never share a charge or flux row. Then
+$S = M_{f11}$ and $J$ reduces to $A_{dependent}$ (with $K$ restoring the
+$-A_{22}^{-1}B_{2}u$ term that \ref{eq:A_dependent} omits). Capacitors that
+become connected in parallel, inductors that become connected in series and
+magnetically coupled windings all have $M_{f12} \neq 0$.
+
+In that case the result of \ref{eq:A_dependent} depends on which states the
+assignment of Section~\ref{sec:handle_dependent_variables} happens to declare
+independent, a choice that is not unique. For example, when a switch connects
+a capacitor charged to 10~V in parallel with an equal, empty capacitor,
+\ref{eq:A_dependent} gives either 10~V or 0~V on both, depending on the element
+names, whereas \ref{eq:reset_solution} gives 5~V for every valid choice. In
+the Half-Bridge LLC converter of Chapter~\ref{chap:experiment} the two rules differ by more than
+0.5~A at 676 of 1{,}635 topology changes over 4~ms, and in 12 of them
+\ref{eq:A_dependent} increases the stored energy (by up to 37\%), which a
+passive network cannot do. With \ref{eq:reset_solution} the stored energy
+never increases across a topology change (checked at every change in the same
+run); the energy that is lost is the energy an ideal switch dissipates when it
+connects states at different levels.
+
+\section{Discrete-Time Implementation}
+
+\subsection{Next State Logic}
+Between switching instants the system is linear and time-invariant. Starting
+from the reset state $x_{k}^{+} = J x_{k} + K u_{k}$ and holding the input
+constant over the step, the exact solution after one step $\Delta t$ is
+\begin{equation}
+    \label{eq:next_state_calculation}
+    \begin{aligned}
+        x_{k+1} & = e^{A_{new} \Delta t} x_{k}^{+} + \int_{0}^{\Delta t} e^{A_{new} \tau} d\tau \, B_{new} u_{k}
+                  = A_{d}\, x_{k}^{+} + B_{d}\, u_{k}.
+    \end{aligned}
+\end{equation}
+Folding the reset into the precomputed matrices, one time step is
+\begin{equation}
+    \label{eq:discrete_time_state_space}
+    \begin{aligned}
+        x_{k+1} & = \left(A_{d} J\right) x_{k} + \left(A_{d} K + B_{d}\right) u_{k},                                                 \\
+        y_{k}   & = \left(C_{new} + C_{1}EA_{new}\right)\left(J x_{k} + K u_{k}\right) + \left(D_{new} + C_{1}EB_{new}\right) u_{k},
+    \end{aligned}
+\end{equation}
+so the output at $t_{k}$ is evaluated at the consistent state $x_{k}^{+}$, and
+both the natural and the $C_{1}E\dot{x}$ part of
+\ref{eq:output_reduced_final} are always included. The matrices have the
+same shapes as without the reset, so the reset costs nothing at run time. One
+consequence is visible at $t = 0$: the Half-Bridge LLC converter's primary
+voltage is 85.0~V there (PLECS: 85.3~V), whereas evaluating the output at the
+inconsistent initial state and dropping the $C_{1}E\dot{x}$ part gives 0~V.
+Because $A_{21}$, $A_{22}$ annihilate the columns of $A_{new}$ and $B_{new}$,
+the step keeps the state on the constraint for a constant input; when the
+input changes between steps, the reset of the next step corrects the small
+resulting residual.
+
+\subsection{Discretization}
+The matrices $A_{d}$ and $B_{d}$ in \ref{eq:next_state_calculation} can be
+approximated with numerical integration methods such as Forward Euler,
+Trapezoidal, or Pad\'e approximants~\cite{Kiffe2018Echtzeitsimulation}. Since
+they are computed once per topology, they can also be computed exactly with
+the matrix exponential of an augmented matrix (zero-order hold):
+\begin{equation}
+    \label{eq:exact_zoh}
+    \exp\left(\begin{bmatrix} A_{new} & B_{new} \\ 0 & 0 \end{bmatrix}\Delta t\right)
+    = \begin{bmatrix} A_{d} & B_{d} \\ 0 & I \end{bmatrix}.
+\end{equation}
+This is exact for a piecewise-constant input and inherits the stability of
+the circuit, at no run-time cost.
+
+The Pad\'e $0/3$ approximant uses
+$e^{z} \approx 1/\left(1 - z + z^{2}/2 - z^{3}/6\right)$ with $z = A_{new}\Delta t$,
+and
+$B_{d} = \Delta t\left(I - z/2 + z^{2}/6\right)\left(1 - z + z^{2}/2 - z^{3}/6\right)^{-1}B_{new}$.
+(The implementation used for the original version of this work had $-1/3$
+instead of $-1/6$ as the cubic coefficient, which reduced it to second order.)
+Pad\'e approximants $p/q$ are A-stable only for $p \le q \le p+2$
+(Ehle's theorem), so Pad\'e $0/3$ is not A-stable: lightly damped modes can be
+amplified slightly at every step. Exact discretization does not damp anything,
+which is correct for a well-modeled circuit but exposes undamped parasitic
+modes of a netlist: when tiny auxiliary inductances and snubber capacitances
+form LC loops without resistance, their eigenvalues lie on the imaginary axis
+far beyond the step frequency, and their lossless ringing, sampled on the
+time grid, can corrupt the diode decisions. Such netlists need an L-stable
+method, for example Pad\'e $0/2$, whose damping of those modes acts as the
+missing resistance. The implementation lets each circuit choose its method.
+
+\subsection{Diode Toggle Logic}
+\label{sec:diode_toggle_logic}
+
+The diode states are decided from the output equations at each time step. Under
+normal operation a diode that is OFF turns ON when its voltage becomes
+positive, and a diode that is ON turns OFF when its current becomes negative.
+When the topology changes, the state reset produces an impulse that can force
+a diode to conduct immediately, for example the voltage spike across a
+freewheeling diode when a series inductor is opened. In addition, because of
+the fixed time step, the diode value at the current and the next step can
+contradict each other and cause unnecessary numerical
+oscillation~\cite{DspaceHIL9570187}.
+
+The area of the impulse in the diode quantity caused by the reset follows from
+\ref{eq:output_reduced} and \ref{eq:reset_matrix}:
+\begin{equation}
+    \label{eq:diode_impulse_response}
+    \int_{t_{sw}^{-}}^{t_{sw}^{+}} y\,dt = C_{1}E\left(x^{+} - x^{-}\right)
+    = C_{1}E\left[\left(J - I\right)x + K u\right],
+\end{equation}
+where only the rows of the diode's voltmeter (diode OFF) or ammeter (diode ON)
+are used. This replaces $C_{1}E\left(A_{dependent} - I\right)x$ of the
+original formulation.
+
+The present value of the diode quantity is the output
+\ref{eq:discrete_time_state_space} evaluated at the reset state, and its
+prediction for the next time step uses the Forward Euler
+method~\cite{DspaceHIL9570187}:
+\begin{equation}
+    \label{eq:diode_next_state_prediction}
+    \begin{aligned}
+        y                         & = (C_{1} E A_{new}+ C_{new} ) x^{+} + (C_{1} E B_{new} + D_{new}) u            \\
+        \dot{y}                   & \approx  (C_{1} E A_{new}+ C_{new} ) \dot{x} = (C_{1} E A_{new}+ C_{new} )(A_{new} x^{+} + B_{new} u) \\
+        y_{next}                  & \approx y + \dot{y}\,\Delta t .
+    \end{aligned}
+\end{equation}
+
+The final diode state decision is made based on the following logic:
+\begin{itemize}
+    \item If the topology changed at this step (an external switch toggled):
+          \subitem if the diode is OFF and $V_{D_{impulse}} > 0$: turn it ON;
+          \subitem if the diode is ON and $I_{D_{impulse}} < 0$: turn it OFF.
+    \item Otherwise:
+          \subitem if the diode is OFF and $V_{D} > 0$ and $V_{D_{next}} > 0$: turn it ON;
+          \subitem if the diode is ON and $I_{D} < 0$ and $I_{D_{next}} < 0$: turn it OFF.
+\end{itemize}
+
+$V_{D_{impulse}}$ and $I_{D_{impulse}}$ are given by
+\ref{eq:diode_impulse_response}, not by the $y_{impulse}$ term of
+\ref{eq:output_reduced_final}: the decision needs the impulse caused by the
+jump of the state, while $y_{impulse}$ is the finite derivative-dependent part
+of the output~\cite{PLECSHIL8508021,Massarini611264,MassarinStateSpaceSimulation551005}.
+$V_{D}$, $I_{D}$ and $V_{D_{next}}$, $I_{D_{next}}$ are the present value and
+the prediction from \ref{eq:diode_next_state_prediction}, as suggested
+by~\cite{DspaceHIL9570187}.
+
+Many entries of $C_{1}E(J - I)$ are exactly zero in exact arithmetic, and for
+particular states the impulse can cancel to zero. Round-off then leaves values
+of the order of $10^{-19}$ whose sign is arbitrary and differs between single
+and double precision, so the two would select different topologies. Entries
+of $C_{1}E(J-I)$ and $C_{1}EK$ below $10^{-9}$ of their magnitude bound are
+therefore set to zero when the matrices are built, and at run time an impulse
+smaller than $10^{-6}$ of the sum of the magnitudes it is computed from is
+treated as zero. With both, the double-precision reference and a run using the
+single-precision matrices given to the AIE select the same topology at every
+step of the Half-Bridge LLC simulation.
+
+Each diode is decided once per step, in the topology reached after the
+external switches have moved. A diode whose change is forced by another
+diode's change therefore follows one step later. Re-evaluating the rule in the
+new topology until no diode changes was tried; it made the Half-Bridge LLC
+results less accurate at coarse steps, because zero crossings detected on the
+time grid always overshoot slightly and the second pass reacts to that
+overshoot as if it were a genuine impulse. Both effects are consequences of
+placing every event on the time grid, which is the main remaining source of
+error (Section~\ref{sec:accuracy_corrected}).

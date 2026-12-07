@@ -1,0 +1,24 @@
+\chapter*{Abstract}
+The rapid electrification of the automotive and data center sectors has created a critical demand for high-fidelity, real-time simulation of complex power electronic systems. While Hardware-in-the-Loop (HIL) simulation on Field-Programmable Gate Arrays (FPGAs) is the current industry standard, it presents significant challenges regarding development complexity and memory limitations. This dissertation investigates the feasibility of utilizing Neural Processing Units (NPUs)---specifically the AMD AI Engine (AIE) XDNA2 architecture---as a novel platform for real-time, deterministic circuit simulation.
+
+This study establishes a comprehensive automated modeling framework based on
+graph theory and Massarini's method to derive linear state-space
+representations for arbitrary circuit topologies, capable of handling ideal
+switching events and Dirac impulses. After a topology change, the state is
+reset to the value given by conservation of charge and flux linkage, a reset
+that is folded into the precomputed matrices at no run-time cost and that
+brings the double-precision reference into agreement with PLECS at 40 time
+steps per switching period. To evaluate the hardware's capabilities, a
+Half-Bridge LLC Resonant Converter was simulated using two distinct memory
+management architectures: a Matrix Cached implementation and a Runtime Matrix
+Fetching implementation.
+
+Experimental results conducted on an AMD Ryzen AI 9 HX 370 processor
+demonstrate that the Matrix Cached implementation achieves a deterministic
+iteration time of approximately 0.5 $\mu$s, meeting the stringent real-time
+requirements for high-frequency power electronics. Conversely, the Runtime
+Matrix Fetching approach revealed significant bottlenecks due to driver latency
+and cache misses. The study concludes that while the AIE architecture is
+currently compute-bound due to emulated floating-point arithmetic, it offers a
+viable, flexible alternative to FPGAs for simulations that fit within localized
+memory.

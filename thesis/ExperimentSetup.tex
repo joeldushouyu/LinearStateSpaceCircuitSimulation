@@ -1,0 +1,313 @@
+\chapter{Experiment Setup}
+\label{chap:experiment}
+This section described the theory and methodology used in realizing the
+state-space iteration along with experiment setup.
+
+\section{Principle}
+
+\begin{figure*}[!ht]
+    \centerline{\includegraphics[width=0.7\textwidth]{images/AlgorithmFlowChart.png}}
+    \caption{Flow chart of the Iteration Process}
+    \label{fig:algorithmFlowChar}
+\end{figure*}
+
+\subsection{Algorithm Acceleration}
+For efficient and fast HIL algorithm, $C_{1DSW\alpha}$ is the matrix formed for
+calculating diode's $y_{impulse}$, $y_{natural}$, and $y_{next}$ as defined in
+section \ref{sec:diode_toggle_logic}, the $\alpha$ represents the current
+topology of the circuit.
+
+While our HIL algorithm is a custoimized implementation of the linear
+state-space iteration method, drawing inspiration from the work of Massarini
+\cite{MassarinStateSpaceSimulation551005} and exhibiting key similarities to
+the algorithms used in commercial HIL platforms such as PLECS
+\cite{PLECSAlgorithm794588} and DSPACE \cite{DspaceHIL9570187}. The overall
+process of one simulation iteration is illustrated in
+Figure~\ref{fig:algorithmFlowChar}.
+
+Each simulation run begins by initializing the state vector $X_{\text{prev}}$
+to all zeros. For every iteration:
+
+\begin{enumerate}
+    \item Retrieve the current input vector $U$ (representing voltages or currents).
+    \item Update the circuit topology based on changes in switch positions.
+    \item Perform MVM using $C_{1DSW\alpha}$ to compute diode voltages or currents.
+    \item If any diode voltage exceeds 0 or current drops below 0, update the diode
+          states and circuit topology accordingly.
+    \item Calculate the next state vector $X_{\text{next}}$ and the output response,
+          including both impulsive and non-impulsive components.
+\end{enumerate}
+The state reset of Section~\ref{sec:state_reset} needs no extra step: the
+reset matrices $J_{\alpha}$ and $K_{\alpha}$ are multiplied into the
+precomputed matrices of each topology
+(equation~\ref{eq:discrete_time_state_space}), so the matrices and their sizes
+are the same as without the reset.
+
+Although each iteration involves relatively lightweight computations—primarily
+MVM and bitwise logic for topology updates—the critical challenge lies in
+completing each iteration within strict real-time constraints, particularly
+when simulating high-frequency switching behavior.
+
+\subsection{Target Circuit: Half-Bridge LLC Converter}
+To evaluate the algorithm, we perform a real-time HIL simulation on a
+half-bridge LLC resonant converter circuit, shown in
+Figure~\ref{fig:schematic}. This topology is widely used in power electronics
+for its simple structure and inherent efficiency advantages, including
+zero-voltage switching (ZVS) and zero-current switching (ZCS) on the primary
+switches and secondary rectifiers, respectively \cite{Kim7167978}. These
+properties minimize switching losses and enable high-performance operation.
+
+The LLC converter's resonant behavior leads to non-linear gain characteristics
+and frequency-dependent dynamics, which make it analytically
+intractable—especially under real-world conditions such as parasitic effects
+and time-varying loads. This complexity makes high-resolution, time-domain
+simulation essential for accurate design and evaluation.
+
+Although we use the half-bridge LLC converter as our demonstration case, the
+proposed simulation framework is inherently generalizable. Because it is built
+on modular linear state-space representations and topology-aware matrix
+updates, our approach can be applied to a broad range of power electronic
+systems—including buck, boost, buck-boost, inverter, and multi-level converter
+circuits. This versatility makes it a promising foundation for real-time
+simulation and HIL testing across diverse power electronics applications.
+
+\subsection{Simulation Parameters and Timing Constraints}
+In our setup, both switches (S1 and S2) operate at 100 kHz with a 50\% duty
+cycle. S2 is phase-shifted by half a clock period relative to S1: S1 is ON
+during the first half of the cycle, while S2 is ON during the second half. The
+three-winding transformer is modeled as a mutual inductance with a coupling
+factor of 0.99.
+
+Following circuit analysis, the system is reduced to a state-space model with 6
+state variables ($X \in \mathbf{R}^{6 \times 1}$), 1 input ($U \in
+    \mathbf{R}^{1 \times 1}$), and 5 output variables ($Y \in \mathbf{R}^{5 \times
+        1}$), including $V_{Rout}$, $V_{primary}$, $V_{L1}$, $I_{Rout}$, and $I_{L1}$.
+To achieve accurate results with an oversampling factor of 20 (as required for
+HIL fidelity), each simulation iteration must be completed in less than 0.5
+$\mu$s \cite{DspaceHIL9570187}.
+
+\begin{figure}[!ht]
+    \centering
+    \includegraphics[width=\columnwidth]{images/schematic.png}
+    \caption{Circuit diagram of half-bridge LLC converter.}
+    \label{fig:schematic}
+\end{figure}
+
+\section{Implementation}
+\label{sec:Implementation}
+
+Due to the relatively small size of the state-space model for the half-bridge
+LLC converter, our implementation uses only two CTs on the XDNA2
+architecture—specifically, $CT0\_3$ and $CT0\_2$. These tiles are arranged in a
+pipelined configuration, as illustrated in Figures~\ref{fig:TwoCTCached}
+and~\ref{fig:TwoCTNoCached}.
+
+\subsection{Matrix Vector Multiplication (MVM)}
+
+To fully exploit the XDNA2 CT's support for emulated SIMD FP32 operations,
+which operate most efficiently on vectors of length 16, all matrices—namely
+$C_{1DSW\alpha}$, $AB_\alpha$, $CD_{imp\alpha}$, and $CD_{nat\alpha}$—are
+stored in column-major order with zero-padding as needed. This memory layout
+ensures that the data aligns with a stride of 16, enabling efficient vectorized
+processing, as illustrated in Figure~\ref{fig:Dataflow}.
+
+Because XDNA2 does not natively support FP32 MVM, we implement MVM using the
+built-in fused multiply-add (FMA) intrinsic. Specifically, each matrix-vector
+product is computed as a linear combination of the matrix's columns, with each
+column having a length of 16. This FMA-based approach not only takes advantage
+of the SIMD pipeline for parallel multiplication but also improves numerical
+accuracy. By accumulating each column's result in a dedicated register until
+the final output is written, we avoid intermediate rounding and truncation that
+would otherwise occur in row-by-row computations.
+
+\subsection{Diode Toggle}
+
+% While the HIL algorithm of dSpace\cite{DspaceHIL9570187} and PLECS\cite{PLECSHIL8508021} performed additional analysis, such as using Quine-McCluskey algorithm to find the minimal disjunctive normal form (MDNF) to determine the diode toggling and the next circuit topology, these optimizations are not considered in this implementation.
+% Instead, at any given time during the simulation, a diode turns on when either a positive impulse response (due to switch toggling) or its voltage is $> 0$. Similarly, the diode turns off when either a negative impulse response or its current is $< 0$. To fully utilize the SIMD vector unit on XDNA2, for each stride of 16 $Y_{diode}$ values, we generate $> 0$ and $< 0$ bitmasks. Later, these masks are used to determine diode toggle logic. Essentially, the diode toggle logic is optimized into bitwise logic. 
+
+Unlike the HIL algorithms implemented in dSPACE~\cite{DspaceHIL9570187} and
+PLECS~\cite{PLECSHIL8508021}, which apply advanced logic minimization
+techniques—such as the Quine-McCluskey algorithm—to derive the minimal
+disjunctive normal form (MDNF) for determining diode toggling and circuit
+topology transitions, our implementation adopts a more straightforward
+approach.
+
+Specifically, during each simulation iteration, a diode is turned \textbf{on}
+if it experiences either:
+\begin{itemize}
+    \item a positive voltage impulse (resulting from a switch event at this step), or
+    \item a present and predicted voltage greater than zero ($V > 0$).
+\end{itemize}
+Conversely, a diode is turned \textbf{off} if it experiences either:
+\begin{itemize}
+    \item a negative current impulse, or
+    \item a present and predicted current less than zero ($I < 0$),
+\end{itemize}
+as described in Section~\ref{sec:diode_toggle_logic}.
+
+To efficiently implement this logic on the XDNA2 architecture, we leverage its
+SIMD vector unit. For every group (or stride) of 16 diode outputs
+$Y_{\text{diode}}$, we generate two bitmasks—one indicating where values are
+greater than zero, and another where values are less than zero. These bitmasks
+are then used to determine the diode toggle status via parallel bitwise
+operations. This strategy allows us to encode diode switching behavior entirely
+in bitwise logic, enabling high-throughput, vectorized execution on the AI
+Engine.
+
+\begin{figure}[!ht]
+    \centering
+    \includegraphics[width=\columnwidth]{images/DataFlow.png}
+    \caption{Data flow of the two implementations (left) and column-major MVM illustration (right).}
+    \label{fig:Dataflow}
+\end{figure}
+
+% \subsection{Data Flow}
+% Each switch box has at least 4 set of AXI4-stream in all directions(6 set of AXI4-stream for data sending from south to north). However, each CT only has 2 Direct Memory Access(DMA) units which support both read and write speeds up to 28.8Gps(  calculated as 2 DMAs $\times$ 1.8GHZ clock $\times$ 64 bit per stream), This is illustrated in \ref{fig:Dataflow}) where the red box represents the stream to memory(S2MM) and the blue box represents the memory to stream(MM2S) port of each DMA. 
+
+% To enable parallel data transfer and computation, double-buffering is employed for both input and output streams. This design allocates two distinct sets of physical buffers per iteration. Consequently, the DMA engine can concurrently manage input and output using one buffer set, while the compute tile executes operations on data residing in the alternate buffer set.
+
+% While dSpace and PLECS have introduced innovative methods for reducing iterative latency at both the algorithm and FPGA levels, their approaches typically assume that circuit topology matrices will fit within the available FPGA memory. Although this assumption is often justified, this paper broadens the scope by examining both scenarios where matrices can be fully contained within the NPU's memory resources and those where they are too large to fit. 
+
+\subsection{Data Transfer Architecture and Buffering Strategy}
+
+Each switch box in the XDNA2 architecture supports at least four AXI4-Stream
+connections in each of the four cardinal directions (north, south, east, and
+west), enabling flexible tile-to-tile communication. In particular, the
+vertical direction (south to north) supports up to six AXI4-Stream paths,
+allowing for high-throughput data movement across vertically aligned compute
+tiles.
+
+Despite this rich interconnect fabric, each CT is equipped with only two DMA
+engines. These DMA units are responsible for reading from and writing to memory
+and operate at a clock frequency of 1.8\,GHz with a 64-bit data width. The peak
+theoretical data transfer bandwidth per tile is computed as:
+\[
+    \text{Bandwidth}_{\text{max}} = 2 \times 1.8\,\text{GHz} \times 64\,\text{bits} = 28.8\,\text{Gbps}
+\]
+This hardware configuration is illustrated in Figure~\ref{fig:Dataflow}, where
+red boxes indicate stream-to-memory (S2MM) ports and blue boxes denote
+memory-to-stream (MM2S) ports associated with each DMA engine.
+
+To enable parallelism between data movement and computation, we adopt a
+double-buffering strategy for both input and output streams. Specifically, two
+independent sets of memory buffers are allocated for each simulation iteration.
+While one buffer set is actively accessed by the DMA engine for reading or
+writing, the compute tile simultaneously performs calculations using the other
+buffer set. This alternating, or “ping-pong,” buffer scheduling allows for
+continuous data throughput and minimizes idle time in the pipeline.
+
+Some commercial HIL platforms employ advanced strategies to reduce
+latency--both algorithmically and at the FPGA hardware level. However, these
+approaches often assume that all circuit topology matrices can be preloaded
+into on-chip memory, which is generally valid in FPGA-based systems. In
+contrast, AIE architectures impose different memory constraints. In this work,
+we explicitly evaluate both scenarios: one where all required matrices fit
+entirely within local AIE memory, and another where matrices must be fetched
+dynamically at runtime. This broader scope allows our analysis to account for
+memory-bound limitations and offers practical insights for deploying real-time
+simulations on spatial AI architectures.
+
+% \subsection{Pipeline Architecture}
+% While pipelined simulation architectures for AI Engines have been explored in domains such as Finite-Difference Time-Domain (FDTD) for stencil-based computation\cite{FDTD10.1145/3706628.3708822}, this work represents the first exploration into applying such architectures for real-time, state-space-based circuit simulation on an NPU.
+% \subsubsection{Matrix Cached Implementation}
+% In the cached version of the implementation, the $C\_{1DSW\alpha}$, $AB_\alpha$, $C_{1DSW\alpha}$, $CD_{imp\alpha}$, $CD_{nat\alpha}$ are stored on $CT0\_3$'s memory bank while the input and output buffers are stored
+% on $CT0\_2$'s memory bank, as illustrated on Figure \ref{fig:Dataflow}. 
+
+% Figure \ref{fig:TwoCTCached} shows the pipeline structure of $CT0\_3$ and $CT0\_2$ for the simulation, with blue color representing iteration 0 and green color represents iteration 1. At the beginning of iteration, both MM2S ports on $CT0\_3$ are configured to receive $AB_\alpha$,  $C_{1DSW\alpha}$, $CD_{imp\alpha}$, and $CD_{nat\alpha}$ for each topologies. Then, a pair of S2MM and MM2S ports on the shimtile is configured to send/receive the input/output to $CT0\_2$. For each iteration, $CT0\_3$ first does MVM between $C_{1DSW\alpha}$ and $X_{prev}$. Then, $CT0\_3$ passes $X{prev}$ to $CT0\_2$ through cascade stream(red arrow in figure \ref{fig:Dataflow}) and move on to MVM between $AB_{\alpha}$ and $X_{prev}$. Once $CT0\_2$ receives $X_{prev}$, it then does MVM between $C_{natural\alpha}$ and $X_{prev}$ and possible MVM between $C_{imp\alpha}$ and $X_{prev}$. Because MVM of FP32 type on XDNA is compute-bound(see Experiment section), it is sufficient for $CT0\_2$ to fetch the corresponding $C_{imp\alpha}$ and $C_{impulse\alpha}$ matrix from $CT0\_3$'s memory without any penalty. In addition, the double-buffer strategy for both input allows shimtile to transfer next iteration's input and the previous iteration's output concurrently.
+
+\subsection{Pipeline Architecture}
+
+While pipelined simulation architectures for AIEs have been previously explored
+in domains such as Finite-Difference Time-Domain (FDTD) methods for
+stencil-based computations~\cite{FDTD10.1145/3706628.3708822}, this work is the
+first to apply such an architecture to real-time, state-space-based circuit
+simulation on an AIE.
+
+\begin{figure*}[!ht]
+    \centering
+    \includegraphics[width=0.9\textwidth]{images/TwoCTPipelineCached.png}
+    \caption{Matrix Cached Pipeline}
+    \label{fig:TwoCTCached}
+\end{figure*}
+
+\subsubsection{Matrix Cached Implementation}
+
+In the matrix-cached implementation, all topology-specific simulation
+matrices—$C_{1DSW\alpha}$, $AB_{\alpha}$, $CD_{impulse\alpha}$, and
+$CD_{natural\alpha}$—are preloaded into the local memory bank of tile $CT0\_3$.
+Meanwhile, the input and output buffers are allocated in the local memory of
+tile $CT0\_2$. This memory arrangement is illustrated in
+Figure~\ref{fig:Dataflow}.
+
+Figure~\ref{fig:TwoCTCached} shows the pipelined execution across $CT0\_3$ and
+$CT0\_2$, where the blue shading represents iteration 0 and the green shading
+represents iteration 1.
+
+At the start of each iteration, both MM2S (memory-to-stream) ports on $CT0\_3$
+are configured to read the matrices $AB_{\alpha}$, $C_{1DSW\alpha}$,
+$CD_{impulse\alpha}$, and $CD_{natural\alpha}$ corresponding to the current circuit
+topology. Simultaneously, a pair of S2MM (stream-to-memory) and MM2S ports on
+the shim tile are configured to handle the transfer of input and output data
+between the host system and tile $CT0\_2$.
+
+The execution flow proceeds as follows:
+\begin{enumerate}
+    \item $CT0\_3$ first performs a MVM between $C_{1DSW\alpha}$ and $X_{\text{prev}}$, which is the previous state vector.
+    \item Once complete, $CT0\_3$ forwards $X_{\text{prev}}$ to $CT0\_2$ via the cascade
+          stream interconnect (indicated by the red arrow in Figure~\ref{fig:Dataflow}).
+          It then continues to compute the MVM between $AB_{\alpha}$ and
+          $X_{\text{prev}}$.
+    \item Upon receiving $X_{\text{prev}}$, $CT0\_2$ computes MVMs using $CD_{natural\alpha}$
+          and $CD_{impulse\alpha}$ to produce the non-impulsive and impulsive
+          components of the output. (The implementation evaluated in
+          Chapter~\ref{chap:results} applied $CD_{impulse\alpha}$ only at steps with a topology
+          change; the corrected formulation of
+          Section~\ref{sec:diode_toggle_logic} always adds both components.)
+\end{enumerate}
+
+Due to the compute-bound nature of FP32 MVM operations on XDNA2 (as discussed
+in the Experiment section), it is sufficient for $CT0\_2$ to fetch the
+$CD_{impulse\alpha}$ and $CD_{natural\alpha}$ matrices directly from $CT0\_3$'s memory
+without incurring significant performance penalties.
+
+Additionally, our use of double-buffering for input and output streams allows
+the shim tile to concurrently:
+\begin{itemize}
+    \item load the next iteration's input data, and
+    \item store the previous iteration's output results.
+\end{itemize}
+
+This enables seamless overlap between data movement and computation across
+pipeline stages, ensuring efficient simulation throughput under real-time
+constraints.
+
+\begin{figure*}[!ht]
+    \centering
+    \includegraphics[width=0.9\textwidth]{images/TwoCTPipelineNoCached.png}
+    \caption{Runtime Matrix Fetching Pipeline}
+    \label{fig:TwoCTNoCached}
+\end{figure*}
+
+\subsubsection{Runtime Matrix Fetching}
+Although AIE is intended for data-flow programming paradigm, the device
+includes built-in control-packet features that allow CT to send control
+instructions to shimtile, as indicated in the extra control-packet path on
+figure \ref{fig:Dataflow}. The runtime matrix fetching implementation allocated
+a double buffer for inputs and outputs on $CT0\_2$. Meanwhile, $CT0\_3$
+allocates buffers for current topology of $AB_\alpha$, $C_{1DSW\alpha}$,
+$CD_{impulse\alpha}$, and $CD_{natural\alpha}$ matrices.
+
+Figure \ref{fig:TwoCTNoCached} shows the pipeline structure of $CT0\_3$ and
+$CT0\_2$ for the simulation. At each iteration, after fetching current
+iteration's input and switch state, $CT0\_3$ sends a control packet to shimtile
+to fetch current $C_{1DSW\alpha}$. $CT0\_3$ then stalls until its DMA receives
+the first column of $C_{1DSW\alpha}$. Similarly, after the diode toggle logic,
+which might change the topology again, $CT0\_3$ then sends another control
+packet to shimtile to fetch $AB_\alpha$, $C_{impulse\alpha}$, and $CD_{natural\alpha}$
+matrices. Given the compute-bound(see Experiment section) nature of the MVM
+operation, the matrices $AB_{\alpha}$,$C_{impulse\alpha}$, and $C_{1DSW\alpha}$
+were pre-arranged prior to simulation. This arrangement specifically involved
+placing the first column of $ AB_{\alpha}$, followed by the first column of
+$C_{1DSW\alpha}$, and then the remaining columns of
+$AB_{\alpha}$,$C_{1DSW\alpha}$, and $C_{impulse\alpha}$, which gives both $CT0\_3$
+and $CT0\_2$ nearly the same stalling time.

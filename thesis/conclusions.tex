@@ -1,0 +1,125 @@
+% \chapter{Conclusions and Discussion}
+% This work represents the first exploration into utilizing the AMD AIE for
+%  real-time simulation. We successfully demonstrated the feasibility of
+%   implementing a HIL simulation algorithm for a half-bridge LLC resonant converter
+%    on the AIE XDNA2. Our study showcased two distinct implementation 
+%    strategies—Matrix Cached and Runtime Matrix Fetching—and analyzed their 
+%    performance characteristics and accuracy against established simulation 
+%    tools and a C++ reference. While the Matrix Cached implementation achieved near 
+%    real-time performance for a 100 kHz switching frequency with low variance, 
+%    the Runtime Matrix Fetching approach faced significant performance bottlenecks 
+%    due to cache misses. We also highlighted the limitations imposed by the AIE's emulated 
+%    FP32 precision and the observed lack of significant scalability when attempting to 
+%    utilize more compute tiles due to increased communication overhead. 
+%    Despite not fully achieving the required iteration time for 100 kHz switching in all scenarios, 
+%    this work demonstrates the AIE's potential for real-time computational tasks and simulation, 
+%    particularly for applications with more relaxed timing and precision requirements. 
+%    We hope this research inspires new insights for using AIE engines for other real-time simulation tasks.
+
+\chapter{Conclusions and Discussion}
+\label{chap:conclusions}
+
+\section{Summary of Contributions}
+This thesis represents, to the best of our knowledge, the pioneering
+exploration of utilizing the AMD AI Engine (AIE)—a Neural Processing Unit (NPU)
+architecture—for the real-time Hardware-in-the-Loop (HIL) simulation of power
+electronics. While NPUs are traditionally optimized for deep learning
+inference, this work successfully demonstrates their potential applicability to
+the stiff, high-frequency differential equations inherent in power converter
+simulation.
+
+The primary contributions of this work are threefold: the systematic derivation
+of a graph-theoretic modeling framework, the novel implementation of
+state-space iteration on a spatial dataflow architecture, and a rigorous
+performance analysis of memory management strategies on the XDNA2 hardware.
+
+\section{Methodological Framework}
+A critical prerequisite for this implementation was the formulation of a
+generalized methodology for realizing the state-space matrices. Moving beyond
+ad-hoc circuit equations, we adopted a systematic approach based on graph
+theory and Massarini's method.
+
+By translating the circuit topology into an incidence matrix and subsequently
+deriving the cutset matrix, we established a robust pipeline that automates the
+extraction of the state-space system. This methodology effectively handles the
+complexities of ideal switching, including the management of dependent state
+variables and the detection of Dirac impulses caused by instantaneous
+topological changes. This theoretical rigor ensures that the simulation engine
+is not limited to the specific Half-Bridge LLC converter tested here but is
+extensible to a wide class of power electronic topologies.
+
+A review of the formulation showed that the state used after a topology change
+must be derived from the conservation of charge and flux linkage, not by
+keeping the independent states and recomputing the dependent ones. The
+corrected reset (Section~\ref{sec:state_reset}) is folded into the
+precomputed matrices, so it leaves the per-step cost unchanged, and it makes
+the result independent of which states the realization declares independent.
+With it, the double-precision reference matches PLECS at 40 time steps per
+switching period (Section~\ref{sec:accuracy_corrected}), whereas the original
+formulation still deviated noticeably at that step size. At 20 steps per
+period the main remaining error comes from placing every switching event on
+the time grid.
+
+\section{Implementation Strategies and Performance}
+We investigated two distinct architectural strategies to map this mathematical
+framework onto the AIE's localized memory hierarchy:
+
+\begin{itemize}
+    \item \textbf{Matrix Cached Implementation:} By pre-loading all topology-specific matrices into the local memory of the Compute Tiles, this approach eliminated external memory latency. It achieved near real-time performance for a 100\,kHz switching frequency with highly deterministic iteration times. This validates the AIE's raw compute capability for HIL tasks, provided the model fits within the localized storage limits.
+
+    \item \textbf{Runtime Matrix Fetching:} This approach attempted to overcome memory capacity limits by dynamically fetching matrices via DMA at every time step. However, our analysis revealed significant performance bottlenecks driven by driver-level cache misses and DMA initialization overheads. This finding highlights a critical current limitation in the AIE software stack for low-latency, small-payload transfers typical of HIL applications.
+\end{itemize}
+
+\section{Discussion on Architecture and Scalability} The experimental results highlight a fundamental trade-off when utilizing
+current NPU architectures for scientific computing. The XDNA2 architecture is
+heavily optimized for low-precision (int8) deep learning throughput.
+Consequently, our reliance on emulated FP32 support resulted in the system
+being compute-bound, with Matrix-Vector Multiplication (MVM) consuming the
+majority of the cycle budget.
+
+Our analysis of spatial parallelism revealed that simply distributing the state
+vector across multiple Compute Tiles (e.g., scaling from 2 to 4 tiles) yielded
+diminishing returns. In this algebraic decomposition approach, the
+communication overhead required to synchronize the full state vector between
+tiles negated the benefits of parallel processing. This suggests that for
+tightly coupled systems like power converters, standard matrix splitting within
+a small cluster of tiles is inefficient.
+
+However, scalability can be re-evaluated through the lens of circuit
+partitioning (diakoptics). Rather than splitting a single matrix algebraically,
+the circuit topology itself can be decomposed into multiple sub-circuits, with
+each tile simulating a specific physical partition. This approach potentially
+reduces inter-tile communication overhead significantly, as tiles would only
+need to exchange boundary conditions—typically a small subset of voltage or
+current values—rather than the entire state vector.
+
+Furthermore, while this specific implementation utilized only two Compute
+Tiles, the AIE architecture offers a vast array of available tiles. This
+spatial abundance presents an opportunity to shift the focus from minimizing
+the latency of a single simulation to maximizing the throughput of multiple
+simulations. This architecture is ideally suited for ``batch" processing, where
+dozens of independent simulation instances run in parallel—a capability that is
+particularly valuable for generating synthetic data for Reinforcement Learning
+(RL) training or performing Monte Carlo failure analyses.
+
+\section{Final Remarks and Future Work} Despite the challenges imposed by emulated precision and driver latency, this
+work demonstrates that the AMD AIE is a functional platform for real-time
+circuit simulation. It offers a compelling alternative to FPGAs for
+applications where design flexibility, rapid compilation, and software-defined
+workflows are prioritized over nanosecond-level timing precision.
+
+To fully realize the potential of the AIE for Hardware-in-the-Loop
+applications, future research should focus on the following areas:
+\begin{itemize}
+\item \textbf{Corrected Formulation on the AIE:} The C++ and AIE implementations evaluated in Chapter~\ref{chap:results} use the matrices of the original formulation.
+    They should be run with the regenerated matrices and always add the impulsive output component,
+    and the round-off tolerance of the diode impulse test (Section~\ref{sec:diode_toggle_logic}) should be added to their diode logic.
+\item \textbf{Sub-Step Event Location:} Locating switching events, in particular diode zero crossings, within the time step
+    (by interpolation, as commercial tools do) would remove the main remaining error at coarse time steps and allow fewer steps per switching period. 
+\item \textbf{Topological Partitioning:} Future implementations should investigate splitting the circuit into coupled sub-circuits assigned to individual tiles, 
+    thereby minimizing communication bandwidth requirements compared to monolithic matrix operations. 
+\item \textbf{Software Stack Optimization:} Further optimization of the underlying software stack is essential, 
+    specifically to reduce DMA initialization overhead and improve cache coherency for the small-payload transfers typical of runtime matrix fetching. 
+\item \textbf{Massive Parallelism for AI:} Future work should leverage the multi-core nature of the AIE to run massive parallel simulations. 
+    This could serve as a high-speed verification environment for Reinforcement Learning agents, utilizing the NPU not just for the neural network policy, 
+        but for the physical environment simulation itself. \end{itemize}
