@@ -3,6 +3,7 @@
 #include "circuitSimCore.hpp"
 #include "circuitConfig.hpp"
 #include <stdexcept>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <iomanip>
@@ -139,24 +140,35 @@ void print_matrix_column_major(const float* matrix, size_t rows, size_t cols) {
     }
 }
 
-uint32_t mask_greater_than_zero(const float data[16]) {
+// In each 16-row block of C1_DSW, rows 0-4 are impulse rows. They are compared
+// with +-impulse_tol (see IMPULSE_REL_TOL), the other rows with 0.
+uint32_t mask_greater_than_zero(const float data[16], float impulse_tol) {
     uint32_t mask = 0;
     for (size_t i = 0; i < 16; ++i) {
-        if (data[i] > 0) {
+        if (data[i] > (i < 5 ? impulse_tol : 0.0f)) {
             mask |= (1u << i);
         }
     }
     return mask;
 }
 
-uint32_t mask_less_than_zero(const float data[16]) {
+uint32_t mask_less_than_zero(const float data[16], float impulse_tol) {
     uint32_t mask = 0;
     for (size_t i = 0; i < 16; ++i) {
-        if (data[i] < 0) {
+        if (data[i] < (i < 5 ? -impulse_tol : 0.0f)) {
             mask |= (1u << i);
         }
     }
     return mask;
+}
+
+// IMPULSE_REL_TOL * sum|[x; u]|, the round-off threshold for the impulse rows.
+float impulse_tolerance(const float *x_and_u) {
+    float sum = 0.0f;
+    for (uint32_t k = 0; k < STATE_SIZE + U_SIZE; k++) {
+        sum += std::fabs(x_and_u[k]);
+    }
+    return IMPULSE_REL_TOL * sum;
 }
 
 
@@ -242,6 +254,7 @@ void iteration(   float* C1_DSW_buffer, float*ABCD_buffer, float*input_buffers, 
         }
 
         
+        const float impulse_tol = impulse_tolerance(x_and_u_cur);
         bool debug_diode_change = false;
         uint32_t switch_diode_state_debug = switch_diode_state;
         // boolean logic to update diode
@@ -252,23 +265,25 @@ void iteration(   float* C1_DSW_buffer, float*ABCD_buffer, float*input_buffers, 
 
             int offset =   ((DIODE_SIZE-k-1)/5)*16 +   ((DIODE_SIZE-k-1)%5);
             bool diode_is_on = (switch_diode_state &diode_state_mask);
-            bool impulse_is_positive = C1_DSW_mat_res[offset] > 0;
+            bool impulse_is_positive = C1_DSW_mat_res[offset] > impulse_tol;
             bool diode_natural_is_positive = C1_DSW_mat_res[offset+5] >0 ;
             bool diode_next_is_positive =  C1_DSW_mat_res[offset + 10] > 0;
             
-            bool  impulse_is_negative = C1_DSW_mat_res[offset] < 0;
+            bool  impulse_is_negative = C1_DSW_mat_res[offset] < -impulse_tol;
             bool diode_natural_is_negative = C1_DSW_mat_res[offset+5] <0 ;
             bool diode_next_is_negative =  C1_DSW_mat_res[offset+10] < 0;
-            if(   (externalSwitchToggled &&   impulse_is_positive) // only when actual external switch toggleds
-                  || ( !diode_is_on && diode_natural_is_positive && diode_next_is_positive  )   ){
+            // Same rule as Simulation.update_diodes: an OFF diode can only turn ON,
+            // an ON diode can only turn OFF.
+            if(  !diode_is_on && ( (externalSwitchToggled &&   impulse_is_positive) // only when actual external switch toggleds
+                  || ( diode_natural_is_positive && diode_next_is_positive  ) ) ){
                 setBit( switch_diode_state_debug, diode_state_bit_ind, 1);
                 if (printDebug){
                     std::cout << "turn on diode :" << k << std::endl;
                 }
                 debug_diode_change=true;
             }
-            else if(    (externalSwitchToggled && impulse_is_negative) 
-                || (diode_is_on && diode_natural_is_negative && diode_next_is_negative)  ){
+            else if(  diode_is_on && ( (externalSwitchToggled && impulse_is_negative)
+                || ( diode_natural_is_negative && diode_next_is_negative) ) ){
                 setBit( switch_diode_state_debug, diode_state_bit_ind, 0);
                 if(printDebug){
                     std::cout << "turn off diode : " << k <<std::endl;
@@ -296,8 +311,8 @@ void iteration(   float* C1_DSW_buffer, float*ABCD_buffer, float*input_buffers, 
             // next 5 is the diode's natural
 
             // last 5 is the diode's diode_next
-            uint32_t gt_res =mask_greater_than_zero(&(C1_DSW_mat_res[k*16]));
-            uint32_t lt_res = mask_less_than_zero(&(C1_DSW_mat_res[k*16]));
+            uint32_t gt_res =mask_greater_than_zero(&(C1_DSW_mat_res[k*16]), impulse_tol);
+            uint32_t lt_res = mask_less_than_zero(&(C1_DSW_mat_res[k*16]), impulse_tol);
 
             uint32_t iteration_bit_shift = 5 *k;  // iteration0: process diode4 - diode 8
                                                   // iteration1: process diode1 - diode 3
@@ -368,16 +383,10 @@ void iteration(   float* C1_DSW_buffer, float*ABCD_buffer, float*input_buffers, 
 
         // update x_cur and also write y out to array
         memcpy( x_and_u_cur,  ABCD_mat_res, sizeof(float) *(STATE_SIZE)  );
-        if( externalSwitchToggled  || !diode_change){
-            // either exteranl swithc toggled or non diode soft switch changed
-            //vector_add( ABCD_mat_res+STATE_SIZE_CEIL_TO_16,  cur_out, Y_SIZE  ); // vector additon of both the impulse and non-impulse response
-
-            vector_add(ABCD_mat_res+STATE_SIZE_CEIL_TO_16, ABCD_mat_res+STATE_SIZE_CEIL_TO_16+Y_SIZE_CEIL_TO_16, cur_out, Y_SIZE );
-            if(printDebug){std::cout << "USE both impulse and nonimpulse in output" << std::endl;}
-        }else{
-            memcpy(cur_out,  ABCD_mat_res+STATE_SIZE_CEIL_TO_16, sizeof(float) *(Y_SIZE)  );
-            if(printDebug){std::cout << "USE only nonimpulrse in output" << std::endl;}
-        }
+        // The output is always the sum of both blocks. The "impulse" block is the
+        // finite C1*E*xdot term, part of the output at every step (thesis eq. 4.33);
+        // the matrices already evaluate both blocks at the reset state x+.
+        vector_add(ABCD_mat_res+STATE_SIZE_CEIL_TO_16, ABCD_mat_res+STATE_SIZE_CEIL_TO_16+Y_SIZE_CEIL_TO_16, cur_out, Y_SIZE );
         
         if(printDebug){
             std::cout << "cur_x_u_res after iteration" << std::endl;
@@ -394,7 +403,7 @@ void iteration(   float* C1_DSW_buffer, float*ABCD_buffer, float*input_buffers, 
 
             std::cout << "impulse output" << std::endl;
             for(auto k = 0; k < Y_SIZE; k++){
-                std::cout << ABCD_mat_res[k+STATE_SIZE_CEIL_TO_16+Y_SIZE] << " ";
+                std::cout << ABCD_mat_res[k+STATE_SIZE_CEIL_TO_16+Y_SIZE_CEIL_TO_16] << " ";
             }
             std::cout << std::endl;
 

@@ -9,6 +9,14 @@
 
 #define CUSTOM_CEIL(x, mult) (((x) + (mult) - 1) / (mult) * (mult))
 
+// Diode impulse round-off test, shared by the host reference and the AIE kernels.
+// The impulse rows of C1_DSW are scaled by the Python generator to a largest entry
+// of 1 (only their sign is used). An impulse whose magnitude is at most
+// IMPULSE_REL_TOL * sum|[x; u]| is treated as zero: it is cancellation round-off,
+// and its sign would otherwise differ between float32 and float64 runs.
+// Must match StateSpaceSimulationModule.IMPULSE_REL_TOL in Simulation.py.
+constexpr float IMPULSE_REL_TOL = 1e-6f;
+
 inline constexpr uint32_t custom_ceil(uint32_t x, uint32_t mult) {
   return ((x + mult - 1) / mult) * mult;
 }
@@ -140,8 +148,12 @@ inline bool diode_toggle_update2(bool externalSwitchToggled, uint32_t &switch_di
                                                                               // for example, S1, S2, D1, D2
 
   // now bitwise logic for doing
-  uint32_t impulse_on_force = (external_switch_toggled_bits&diode_impulse_gt_0);
-  uint32_t impulse_off_force = (external_switch_toggled_bits&diode_impulse_lt_0);
+  // An impulse only forces a change away from the diode's present state:
+  // OFF -> ON on a positive voltage impulse, ON -> OFF on a negative current
+  // impulse. (Without the state masks an OFF diode with a negative voltage
+  // impulse would be toggled ON by the XOR below.)
+  uint32_t impulse_on_force = (external_switch_toggled_bits&diode_impulse_gt_0) & (~diode_state_only);
+  uint32_t impulse_off_force = (external_switch_toggled_bits&diode_impulse_lt_0) & diode_state_only;
 
   uint32_t diode_off_to_on_soft = (~diode_state_only) & diode_natural_gt_0 & diode_next_gt_0;
   uint32_t diode_on_to_off_soft = (diode_state_only) & diode_natural_lt_0 & diode_next_lt_0;
@@ -202,8 +214,8 @@ bool diode_toggle_update( uint32_t &switch_diode_state, uint32_t *C1_res_mask, c
         bool diode_is_on = (switch_diode_state &diode_state_mask);
         
 
-        bool diode_imp_on = externalSwitchToggled && (imp_mask&gt_bits);
-        bool diode_imp_off =  (externalSwitchToggled&&( imp_mask&lt_bits));
+        bool diode_imp_on = externalSwitchToggled && (imp_mask&gt_bits) && !diode_is_on;
+        bool diode_imp_off =  (externalSwitchToggled&&( imp_mask&lt_bits)) && diode_is_on;
         // bool diode_soft_on = !diode_is_on && (natural_mask&gt_bits) &&(diode_next_mask&gt_bits);
         //bool diode_soft_off = diode_is_on &&( natural_mask&lt_bits) && (diode_next_mask &lt_bits  ) ;
         bool diode_soft_on = ((gt_bits & (natural_mask | diode_next_mask)) == (natural_mask | diode_next_mask)) &&!diode_is_on;        

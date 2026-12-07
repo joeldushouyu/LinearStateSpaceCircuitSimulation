@@ -2460,11 +2460,16 @@ particular states the impulse can cancel to zero. Round-off then leaves values
 of the order of $10^{-19}$ whose sign is arbitrary and differs between single
 and double precision, so the two would select different topologies. Entries
 of $C_{1}E(J-I)$ and $C_{1}EK$ below $10^{-9}$ of their magnitude bound are
-therefore set to zero when the matrices are built, and at run time an impulse
-smaller than $10^{-6}$ of the sum of the magnitudes it is computed from is
-treated as zero. With both, the double-precision reference and a run using the
+therefore set to zero when the matrices are built. Because only the sign of an
+impulse row is used, each row is then scaled to a largest entry of one, and at
+run time an impulse not larger than $10^{-6}\sum_{j}\left|[x;u]_{j}\right|$ is
+treated as zero. This threshold bounds the round-off of the row from above,
+and it is one scalar per step, so the AIE computes it with one vector
+reduction instead of a second matrix-vector product. With both measures, the
+double-precision reference, the single-precision C++ implementation and the
 single-precision matrices given to the AIE select the same topology at every
-step of the Half-Bridge LLC simulation.
+step for all circuits tested (the Half-Bridge and Full-Bridge LLC, boost and
+buck converters).
 
 Each diode is decided once per step, in the topology reached after the
 external switches have moved. A diode whose change is forced by another

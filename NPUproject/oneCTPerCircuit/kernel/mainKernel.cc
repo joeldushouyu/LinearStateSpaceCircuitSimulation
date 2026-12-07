@@ -75,7 +75,10 @@ void iteration_core(float *in, float*out, aie::vector<float, 16> *x_u_cur,
 
         event0();
 
-        if( external_switch_toggled || !diode_change){
+        // Always output both blocks: the "impulse" block is the finite C1*E*xdot term and
+        // belongs to the output at every step (corrected formulation, thesis eq. 4.33).
+        (void)diode_change;
+        if(true){
             // mult_with_C_D<true>(
             //     ABCD_ptr  +(STATE_SIZE+U_SIZE)*STATE_SIZE_CEIL_TO_16 ,
             //     x_u_cur,

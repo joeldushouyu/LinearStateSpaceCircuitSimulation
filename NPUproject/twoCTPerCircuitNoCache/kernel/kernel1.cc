@@ -248,11 +248,11 @@ void iteration_core(float *in, float*out, aie::vector<float, 16> *x_u_cur,
         // write external_switch_toggled_buf
         // write diode_change_buf
         *C_D_matrix_select_buffer = externalSwitchDiodeState;
-        if(external_switch_toggled || !diode_change){
-            *(C_D_matrix_select_buffer+1) = 1; // use bot inpulse and nonimpulse output
-        }else{
-               *(C_D_matrix_select_buffer+1) = 0; // use nonimpulse only
-        }
+        // Always use both the impulse and the non-impulse output block: the
+        // "impulse" block is the finite C1*E*xdot term and belongs to the output at
+        // every step (corrected formulation, thesis eq. 4.33).
+        (void)diode_change;
+        *(C_D_matrix_select_buffer+1) = 1;
 
         for(uint32_t i = 0; i < Vector_SIZE_OF_X_U_CUR; i++){
 

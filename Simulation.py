@@ -419,6 +419,14 @@ class StateSpaceSimulationModule(SimulationModule):
         bound_u = np.abs(C1_sw) @ np.abs(K)
         imp_x[np.abs(imp_x) <= 1e-9 * bound_x] = 0.0
         imp_u[np.abs(imp_u) <= 1e-9 * bound_u] = 0.0
+        # Only the sign of an impulse row is used, so each row is scaled to a
+        # largest entry of 1.  The run-time round-off test then needs a single
+        # threshold per step, IMPULSE_REL_TOL * sum|[x; u]| (see update_diodes),
+        # which the NPU computes with one vector reduction.
+        row_max = np.maximum(np.abs(imp_x).max(axis=1), np.abs(imp_u).max(axis=1))
+        row_max[row_max == 0] = 1.0
+        imp_x /= row_max[:, None]
+        imp_u /= row_max[:, None]
         out[0:d, :n_x] = imp_x
         out[0:d, n_x:] = imp_u
         out[d:2 * d, :n_x] = C_sw @ J
@@ -500,7 +508,7 @@ class StateSpaceSimulationModule(SimulationModule):
                 f.create_dataset(f"{name}/A_B_C_D_nonimp_C_D_imp", data=topo.A_B_C_D_nonimp_C_D_imp.astype(np.float32))
             grp = f.create_group("input_data")
             for k, v in self.u_record.items():
-                grp.create_dataset(k, data=np.asarray(v, dtype=np.float32))
+                grp.create_dataset(k, data=np.asarray(v, dtype=np.float64))  # float64 as in the original files
             grp = f.create_group("state")
             for k, v in self.switch_diode_status_record.items():
                 grp.create_dataset(name=k, data=v)
@@ -566,7 +574,7 @@ class StateSpaceSimulationModule(SimulationModule):
             self.swap_col_and_update(list_to_swap, assert_no_cache=True)
         return len(list_to_swap)
 
-    IMPULSE_REL_TOL = 1e-6   # |impulse| below this fraction of |row|.|[x;u]| counts as zero
+    IMPULSE_REL_TOL = 1e-6   # normalised impulse below this fraction of sum|[x;u]| counts as zero
 
     def update_diodes(self, topology_changed: bool, x_u: npt.NDArray) -> list[int]:
         """Single pass of the diode rule on the decision rows (see _form_C1_DSW).
@@ -580,17 +588,17 @@ class StateSpaceSimulationModule(SimulationModule):
         follows one step later.  (Re-deciding in the new topology was tried and
         made the LLC less accurate: at coarse steps the second pass reacts to
         the overshoot caused by detecting zero crossings on the step grid.)
-        An impulse smaller than IMPULSE_REL_TOL of the sum of the magnitudes it
-        is computed from is treated as zero: it is then cancellation round-off
-        (seen as +-1e-19 in the LLC), and its sign would otherwise differ between
-        float64 and float32 (NPU) runs.
+        An impulse row (scaled to a largest entry of 1) whose value is at most
+        IMPULSE_REL_TOL * sum|[x; u]| is treated as zero: it is then
+        cancellation round-off (seen as +-1e-19 in the LLC), and its sign would
+        otherwise differ between float64 and float32 (C++/NPU) runs.  The C++
+        and NPU code apply the same test.
         Returns the s-indices that toggled.
         """
         d = self.diode_number()
         C1_DSW_res = self.cur.C1_DSW @ x_u
         impulse = C1_DSW_res[0:d, 0].copy()
-        scale = np.abs(self.cur.C1_DSW[0:d]) @ np.abs(x_u)
-        impulse[np.abs(impulse) <= self.IMPULSE_REL_TOL * scale[:, 0]] = 0.0
+        impulse[np.abs(impulse) <= self.IMPULSE_REL_TOL * np.abs(x_u).sum()] = 0.0
         natural = C1_DSW_res[d:2 * d, 0]
         z_next = C1_DSW_res[2 * d:, 0]
         labels_to_swap, toggled = [], []

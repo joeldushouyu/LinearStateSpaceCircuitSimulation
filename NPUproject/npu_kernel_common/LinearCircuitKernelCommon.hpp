@@ -23,6 +23,21 @@ void passThroughFunc(float *data_in, float *data_out, uint32_t len) {
 
 
 #define Vector_SIZE_OF_X_U_CUR (BUFFER_SIZE_OF_CUR_X_U / 16)
+
+// Threshold for the C1_DSW decision rows of one 16-row block: lanes 0-4 are the
+// (normalised) impulse rows and get IMPULSE_REL_TOL * sum|[x; u]| (see
+// circuitSimCore.hpp); the natural and prediction lanes get 0. The padding lanes
+// of x_u_cur are zero, so summing whole vectors is exact.
+inline aie::vector<float, 16> impulse_threshold(const aie::vector<float, 16> *x_u_cur){
+    aie::vector<float, 16> abs_sum = aie::abs(x_u_cur[0]);
+    AIE_LOOP_UNROLL_FULL
+    for(uint32_t i = 1; i < Vector_SIZE_OF_X_U_CUR; i++){
+        abs_sum = aie::add(abs_sum, aie::abs(x_u_cur[i]));
+    }
+    const float tol = IMPULSE_REL_TOL * aie::reduce_add(abs_sum);
+    return aie::select(aie::zeros<float, 16>(), aie::broadcast<float, 16>(tol),
+                       aie::mask<16>::from_uint32(0x1Fu));
+}
 inline float* retrieveMatrixOFfsetBaseOnState(const uint32_t state, const int32_t matrix_size, float* matrix_ptr) {
 
     return  matrix_ptr + (state * matrix_size);
@@ -214,6 +229,8 @@ template<uint32_t C1_RES_MASK_LEN>
 void mult_with_C1_DSW(float *C1_DSW_mat, aie::vector<float, 16> *x_u_cur, uint32_t* c1_res_mask, 
     float*out // for debug
 ){
+    const aie::vector<float, 16> impulse_thr_pos = impulse_threshold(x_u_cur);
+    const aie::vector<float, 16> impulse_thr_neg = aie::neg(impulse_thr_pos);
 
     static_assert(C1_RES_MASK_LEN == 6); // 6 uint32 if assume only 32 switch/diode
     
@@ -233,8 +250,10 @@ void mult_with_C1_DSW(float *C1_DSW_mat, aie::vector<float, 16> *x_u_cur, uint32
             C1_DSW_mat, x_u_cur, C1_DSW_temp
         );
 
-        aie::mask<16> lt_res_mask = aie::lt< aie::vector<float, 16> , float>(  C1_DSW_temp ,0);
-        aie::mask<16> gt_res_mask = aie::gt< aie::vector<float, 16> , float>(  C1_DSW_temp ,0);
+        // Impulse lanes (0-4) are compared with +-IMPULSE_REL_TOL*sum|[x;u]|, the others with 0.
+        aie::vector<float, 16> C1_DSW_res = C1_DSW_temp.template to_vector<float>();
+        aie::mask<16> lt_res_mask = aie::lt(C1_DSW_res, impulse_thr_neg);
+        aie::mask<16> gt_res_mask = aie::gt(C1_DSW_res, impulse_thr_pos);
 
 
         uint32_t impulse_mask = 0b11111;
@@ -265,6 +284,8 @@ void mult_with_C1_DSW_lock_aware(float *C1_DSW_mat, aie::vector<float, 16> *x_u_
     const uint32_t prod_lock,
     const uint32_t con_lock
 ){
+    const aie::vector<float, 16> impulse_thr_pos = impulse_threshold(x_u_cur);
+    const aie::vector<float, 16> impulse_thr_neg = aie::neg(impulse_thr_pos);
 
 
     
@@ -286,8 +307,10 @@ void mult_with_C1_DSW_lock_aware(float *C1_DSW_mat, aie::vector<float, 16> *x_u_
         );  
 
 
-        aie::mask<16> lt_res_mask = aie::lt< aie::vector<float, 16> , float>(  C1_DSW_temp ,0);
-        aie::mask<16> gt_res_mask = aie::gt< aie::vector<float, 16> , float>(  C1_DSW_temp ,0);
+        // Impulse lanes (0-4) are compared with +-IMPULSE_REL_TOL*sum|[x;u]|, the others with 0.
+        aie::vector<float, 16> C1_DSW_res = C1_DSW_temp.template to_vector<float>();
+        aie::mask<16> lt_res_mask = aie::lt(C1_DSW_res, impulse_thr_neg);
+        aie::mask<16> gt_res_mask = aie::gt(C1_DSW_res, impulse_thr_pos);
 
 
         uint32_t impulse_mask = 0b11111;
@@ -320,8 +343,10 @@ void mult_with_C1_DSW_lock_aware(float *C1_DSW_mat, aie::vector<float, 16> *x_u_
             C1_DSW_mat, x_u_cur, C1_DSW_temp
         );
 
-        aie::mask<16> lt_res_mask = aie::lt< aie::vector<float, 16> , float>(  C1_DSW_temp ,0);
-        aie::mask<16> gt_res_mask = aie::gt< aie::vector<float, 16> , float>(  C1_DSW_temp ,0);
+        // Impulse lanes (0-4) are compared with +-IMPULSE_REL_TOL*sum|[x;u]|, the others with 0.
+        aie::vector<float, 16> C1_DSW_res = C1_DSW_temp.template to_vector<float>();
+        aie::mask<16> lt_res_mask = aie::lt(C1_DSW_res, impulse_thr_neg);
+        aie::mask<16> gt_res_mask = aie::gt(C1_DSW_res, impulse_thr_pos);
 
 
         uint32_t impulse_mask = 0b11111;
@@ -351,6 +376,8 @@ template<uint32_t C1_RES_MASK_LEN>
 void mult_with_C1_DSW_FULLY_UNROLL(float *C1_DSW_mat, aie::vector<float, 16> *x_u_cur, uint32_t* c1_res_mask, 
     float*out // for debug
 ){
+    const aie::vector<float, 16> impulse_thr_pos = impulse_threshold(x_u_cur);
+    const aie::vector<float, 16> impulse_thr_neg = aie::neg(impulse_thr_pos);
 
     static_assert(C1_RES_MASK_LEN == 6); // 6 uint32 if assume only 32 switch/diode
     
@@ -370,8 +397,10 @@ void mult_with_C1_DSW_FULLY_UNROLL(float *C1_DSW_mat, aie::vector<float, 16> *x_
             C1_DSW_mat, x_u_cur, C1_DSW_temp
         );
 
-        aie::mask<16> lt_res_mask = aie::lt< aie::vector<float, 16> , float>(  C1_DSW_temp ,0);
-        aie::mask<16> gt_res_mask = aie::gt< aie::vector<float, 16> , float>(  C1_DSW_temp ,0);
+        // Impulse lanes (0-4) are compared with +-IMPULSE_REL_TOL*sum|[x;u]|, the others with 0.
+        aie::vector<float, 16> C1_DSW_res = C1_DSW_temp.template to_vector<float>();
+        aie::mask<16> lt_res_mask = aie::lt(C1_DSW_res, impulse_thr_neg);
+        aie::mask<16> gt_res_mask = aie::gt(C1_DSW_res, impulse_thr_pos);
 
 
         uint32_t impulse_mask = 0b11111;

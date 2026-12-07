@@ -54,9 +54,13 @@ Run `python -m pytest -q tests` (30 tests: analytic RC, charge sharing, clamped 
 created at a reset, LLC vs PLECS at x40, `.h5` round trip, full bridge mean Vout). `poetry.lock` is stale: run
 `poetry lock`.
 
-**Still to do in C++/NPU:** regenerate the `Metadata_*.h5` files (that carries fixes 1, 2, 4), always add the
-impulse block to the output (fix 9), and add the diode impulse round-off tolerance (fix 5). The committed `.h5` files
-were not regenerated.
+**C++/NPU (done in the follow-up commit):** the half-bridge LLC `Metadata_*.h5` files are regenerated (fixes 1, 2, 4);
+the C++ reference and the NPU kernels always add the impulse block (fix 9), only let an impulse move a diode away
+from its present state, and apply the round-off threshold `1e-6 * sum|[x; u]|` to impulse rows that the generator
+scales to a largest entry of 1 (fix 5; same rule in Python). The compiled C++ reference reproduces Python (max
+relative output difference 2.5e-6 to 1.8e-5) on the half-bridge LLC x20/x40, full-bridge LLC x30, boost and buck, and
+over 40 ms of the LLC. The NPU kernels are changed but were not compiled or run (no XRT/mlir-aie on this machine).
+The two boost-PFC `.h5` files are not regenerated.
 
 ---
 

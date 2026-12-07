@@ -80,10 +80,21 @@ make run
 
 
 
+### C++ / NPU and the `.h5` files
+* The C++ reference (`cppReadCircuitDataLibrary`) and the NPU kernels implement the same step as
+  `Simulation.py`: both output blocks are always added, an impulse only moves a diode away from its
+  present state, and an impulse not larger than `IMPULSE_REL_TOL * sum|[x; u]|` (1e-6, rows scaled
+  to a largest entry of 1 in the `.h5`) counts as zero. Keep `IMPULSE_REL_TOL` in
+  `circuitSimCore.hpp` and `Simulation.py` equal.
+* `.h5` files written by the original code (before the state-reset fix) must be regenerated.
+  The `Metadata_half_bridge_llc*.h5` files in the repo are regenerated; the two boost-PFC files are not.
+* The `NPUproject/*` symlinks point to absolute `/home/shouyud/...` paths; recreate them on another machine.
+
 ## Known Issue
-Under some circumstances, the current implementation requires a much higher oversampling iteration frequency than other commercial software such as PLECS.
-For example, for the full-bridge demo in main.py, the author noticed it requres a oversampling iteration frequency of x200 in order to have similar output from PLECS.
-The authoer address the issue by adding 2 parallel capacitors with the 2 diodes in the circuit.
+Every switching event, including diode zero crossings, is placed on the time grid. At x20 the
+half-bridge LLC output shows a +-1.4 V oscillation that PLECS (which locates events within the
+step) does not; from x40 on the results match PLECS (thesis section 6.2.1). Sub-step event
+location would fix this.
 
 
 ## TODO List

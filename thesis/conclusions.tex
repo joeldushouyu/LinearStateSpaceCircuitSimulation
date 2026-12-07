@@ -111,9 +111,10 @@ workflows are prioritized over nanosecond-level timing precision.
 To fully realize the potential of the AIE for Hardware-in-the-Loop
 applications, future research should focus on the following areas:
 \begin{itemize}
-\item \textbf{Corrected Formulation on the AIE:} The C++ and AIE implementations evaluated in Chapter~\ref{chap:results} use the matrices of the original formulation.
-    They should be run with the regenerated matrices and always add the impulsive output component,
-    and the round-off tolerance of the diode impulse test (Section~\ref{sec:diode_toggle_logic}) should be added to their diode logic.
+\item \textbf{Corrected Formulation on the AIE:} The C++ and AIE implementations evaluated in Chapter~\ref{chap:results} used the matrices of the original formulation.
+    Both have since been changed to the corrected formulation (regenerated matrices, both output components at every step,
+    and the round-off threshold of the diode impulse test of Section~\ref{sec:diode_toggle_logic}); the C++ implementation reproduces the
+    double-precision reference, but the AIE timing and accuracy measurements remain to be repeated with it.
 \item \textbf{Sub-Step Event Location:} Locating switching events, in particular diode zero crossings, within the time step
     (by interpolation, as commercial tools do) would remove the main remaining error at coarse time steps and allow fewer steps per switching period. 
 \item \textbf{Topological Partitioning:} Future implementations should investigate splitting the circuit into coupled sub-circuits assigned to individual tiles, 
