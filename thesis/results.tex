@@ -31,7 +31,7 @@ using single-precision FP32 arithmetic. This implementation adopts a Padé $0/3$
 discretization method with $y = 0$, as described
 in~\cite{Kiffe2018Echtzeitsimulation}, and serves as a software ground truth.
 The AIE and C++ results in this section use the matrices of the original
-formulation, which resets the state with $A_{dependent}$ (equation
+formulation, which resets the state with $A_{\mathrm{dependent}}$ (equation
 \ref{eq:A_dependent}); the corrected formulation is evaluated in
 Section~\ref{sec:accuracy_corrected}.
 The second reference is the output from a commercial PLECS model. This PLECS
@@ -67,7 +67,7 @@ simulation fidelity.
 \subsection{Accuracy of the Corrected Formulation}
 \label{sec:accuracy_corrected}
 
-The original formulation resets the state with $A_{dependent}$ instead of the
+The original formulation resets the state with $A_{\mathrm{dependent}}$ instead of the
 charge- and flux-conserving reset of Section~\ref{sec:state_reset}, used a
 Pad\'e $0/3$ coefficient of $-1/3$ instead of $-1/6$, and added the
 $C_{1}E\dot{x}$ part of the outputs only at steps with a topology change.

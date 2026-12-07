@@ -1530,6 +1530,7 @@ The first $n$ columns of the cutset matrix is the tree component, while the rema
 \end{table}
 
 \section{Automated System Formulation}
+\label{sec:sys_formulation}
 
 
 
@@ -1993,281 +1994,233 @@ optimal assignment that maps each unambiguous row to a unique independent state
 variable. This guarantees that every independent state is accounted for without
 conflict, leaving the remaining unassigned variables as dependent states
 solvable in polynomial time.
-\section{Handling Degenerate Networks and Impulsive Modes}
+
+\section{Dependent States and Switching Instants}
 \label{sec:handle_dependent_variables}
 
-As mentioned in the previous section, certain switch topologies may lead to
-dependent state variables. For the following analysis, let $x_{1}$ represent
-all \textbf{independent state variables} and $x_{2}$ represent all
-\textbf{dependent state variables} with $M_{f}$ defined in equation
-\ref{eq:Mf_def}.
+For some switch and diode configurations the matrix $M$ of
+\eqref{eq:state-space-iteration} has zero rows, and the assignment of the
+previous section leaves some states dependent. This happens when capacitors,
+possibly together with voltage sources, form a loop, or when inductors,
+possibly together with current sources, form a cutset: for example when a
+closed switch connects two capacitors in parallel, or when a diode that turns
+off leaves two inductors in series.
 
+The topology of the circuit changes at a \emph{switching instant} $t_{sw}$,
+when a switch or a diode changes state. Write $x^{-}$ for the state reached
+just before $t_{sw}$ and $x^{+}$ for the state from which the new topology
+continues. We call the map from $x^{-}$ to $x^{+}$ the \emph{state reset} and
+the difference $x^{+} - x^{-}$ the \emph{jump}. A topology with dependent
+states raises two questions, which this section answers in the order in which
+a simulation meets them:
+\begin{enumerate}
+    \item At a switching instant, what is the state reset into the new
+          topology? (Section~\ref{sec:state_reset})
+    \item How does the state move until the next switching instant?
+          (Section~\ref{sec:between_switching})
+\end{enumerate}
+The output equation is then reduced in the same way
+(Section~\ref{sec:output_reduction}), and
+Section~\ref{sec:keep_independent} explains why the simpler rule of keeping the
+independent states across the switching instant is not correct. All matrices
+in this section belong to one topology: the one that is entered.
+
+\subsection{Dynamic Rows and Constraint Rows}
+\label{sec:dynamic_constraint_rows}
+
+Let $x_{1}$ hold the $n_{1}$ \textbf{independent states} and $x_{2}$ the
+$n_{2}$ \textbf{dependent states} found by the assignment of the previous
+section. Order the entries of $x$ so that $x_{1}$ comes first, and reorder the
+columns of $M_{f}$, $A$ and $C$ to match. $M$ has $n_{1}$ rows that are not
+zero; order the rows of \eqref{eq:state-space-iteration} so that they come
+first. With
 \begin{equation}
     \label{eq:Mf_def}
-    {M_{f}} = {M}  {E}
+    M_{f} = M E,
 \end{equation}
-
-Then, equation \ref{eq:state-space-iteration} can be rewritten as:
+equation \eqref{eq:state-space-iteration} becomes
 \begin{equation}
     \label{eq:state-space-dependent-expand}
-    \begin{matrix}
-        \begin{bmatrix}
-            {M_{f11}} & {M_{f12}} \\
-            {0}       & {0}
-        \end{bmatrix}
-        \begin{bmatrix}
-            \dot{{x}}_{1} \\
-            \dot{{x}}_{2}
-        \end{bmatrix} =
-        \begin{bmatrix}
-            {A_{11}} & {A_{12}} \\
-            {A_{21}} & {A_{22}}
-        \end{bmatrix}
-        \begin{bmatrix}
-            {x}_{1} \\
-            {x}_{2}
-        \end{bmatrix} +
-        \begin{bmatrix}
-            {B_{1}} \\
-            {B_{2}}
-        \end{bmatrix}
-        {u}
-    \end{matrix}
+    \begin{bmatrix}
+        M_{f11} & M_{f12} \\
+        0       & 0
+    \end{bmatrix}
+    \begin{bmatrix}
+        \dot{x}_{1} \\
+        \dot{x}_{2}
+    \end{bmatrix} =
+    \begin{bmatrix}
+        A_{11} & A_{12} \\
+        A_{21} & A_{22}
+    \end{bmatrix}
+    \begin{bmatrix}
+        x_{1} \\
+        x_{2}
+    \end{bmatrix} +
+    \begin{bmatrix}
+        B_{1} \\
+        B_{2}
+    \end{bmatrix}
+    u ,
 \end{equation}
-
-This gives rise to two sets of equations:
+which consists of $n_{1}$ \emph{dynamic rows},
 \begin{equation}
     \label{eq:dynamics}
-    \begin{aligned}
-        {M_{f11}} {\dot{x}}_{1} + {M_{f12}} {\dot{x}}_{2} & = {A_{11}} {x}_{1} + {A_{12}} {x}_{2} + {B_{1}} {u} \\
-    \end{aligned}
+    M_{f11}\dot{x}_{1} + M_{f12}\dot{x}_{2} = A_{11}x_{1} + A_{12}x_{2} + B_{1}u ,
 \end{equation}
-
+and $n_{2}$ \emph{constraint rows}, which contain no derivative:
 \begin{equation}
     \label{eq:constraints}
-    \begin{aligned}
-        0 & = {A_{21}} {x}_{1} + {A_{22}} {x}_{2} + {B_{2}} {u} \\
-    \end{aligned}
+    0 = A_{21}x_{1} + A_{22}x_{2} + B_{2}u .
 \end{equation}
+The constraint rows are the Kirchhoff voltage law around the capacitor loops
+and the Kirchhoff current law over the inductor cutsets of the topology. They
+hold at every instant at which the topology is active.
 
-When $\mathbf{A_{22}}$ is invertible, $\mathbf{x_{2}}$ can be solved directly
-as:
+Two properties of these rows are used below.
+\begin{enumerate}[label=(P\arabic*)]
+    \item \label{prop:charge_rows} Because $E$ holds the capacitances and the
+          (mutual) inductances, each row of $M_{f}x$ is a linear combination of
+          capacitor charges $Cv$ and inductor flux linkages $Li$. The dynamic
+          rows \eqref{eq:dynamics} therefore state how fast these charges and
+          flux linkages change.
+    \item \label{prop:finite_rhs} The right-hand side $Ax + Bu$ contains only
+          states and inputs. The row reduction of
+          Section~\ref{sec:sys_formulation} has eliminated the currents of
+          closed switches and the voltages of open switches, which become
+          impulses when the topology changes. The remaining switch quantities
+          are zero in the ideal model and stay bounded while a switch changes
+          state.
+\end{enumerate}
+
+We assume that $A_{22}$ is invertible, so that the $n_{2}$ constraint rows
+determine the dependent states uniquely from the independent states and the
+input:
 \begin{equation}
     \label{eq:dependent_variable_solution}
-    {x_{2}} = - {A_{22}}^{-1} \left( {A_{21}} {x_{1}} + {B_{2}} {u} \right)
+    x_{2} = -A_{22}^{-1}\left(A_{21}x_{1} + B_{2}u\right).
 \end{equation}
 
-The invertibility of $\mathbf{A_{22}}$ is guaranteed by the fact that the dependent variables
-are defined as the pivot variables that fell in the x columns during row reduction, 
-which ensures that the corresponding rows in the $M$ matrix are zero rows.
-This means that the dependent variables are not associated with any time derivatives, 
-and their values are determined solely by the algebraic constraints defined by $\mathbf{A_{22}}$.
-
-% In scenarios where $\mathbf{A_{22}}$ is not invertible, invertibility is still
-% guaranteed through exploring the null-space of ${A_{22}}$ \cite{Li10363677}.
-
-In addition, by taking the derivative of equation
-\ref{eq:dependent_variable_solution}, $\dot{{x}}_{2}$ can be expressed as:
-\begin{equation}
-    \label{eq:dependent_variable_derivative_solution}
-    {{\dot{x}_{2}}} = - {A_{22}}^{-1} \left( {A_{21}} {\dot{x}_{1}} + {B_{2}} \dot{{u}} \right)  \approx{ - {A_{22}}^{-1} {A_{21}} {\dot{x}_{1}} }
-\end{equation}
-assuming the derivative of input $\dot{\mathbf{u}}$ is zero for one step.
-
-Substituting equations \ref{eq:dependent_variable_solution} and
-\ref{eq:dependent_variable_derivative_solution} into equation
-\ref{eq:dynamics}, the state-space iteration can be reformulated as:
-\begin{equation}
-    \label{eq:dynamics_reduced}
-    (M_{f11} - M_{f12}A_{22}^{-1}A_{21})\dot{x}_1 = (A_{11} - A_{12}A_{22}^{-1}A_{21})x_1 + (B_1 - A_{12}A_{22}^{-1}B_2)u
-\end{equation}
-which further simplifies to:
-\begin{equation}
-    \label{eq:dynamics_reduced_simplified}
-    \begin{aligned}
-        A_{11,\text{new}} & =
-        \left(M_{f11} - M_{f12}A_{22}^{-1}A_{21}\right)^{-1}
-        \left(A_{11} - A_{12}A_{22}^{-1}A_{21}\right)                      \\[6pt]
-        B_{1,\text{new}}  & =
-        \left(M_{f11} - M_{f12}A_{22}^{-1}A_{21}\right)^{-1}
-        \left(B_{1} - A_{12}A_{22}^{-1}B_{2}\right)                        \\[6pt]
-        \dot{x}_{1}       & = A_{11,\text{new}} x_{1} + B_{1,\text{new}} u
-    \end{aligned}
-\end{equation}
-
-Plugging equation \ref{eq:dynamics_reduced_simplified} into equation
-\ref{eq:dependent_variable_derivative_solution}, the dependent variable
-$\mathbf{{\dot{x}_{2}}}$ can be redefined as:
-\begin{equation}
-    \label{eq:dependent_variable_solution_final}
-    \begin{aligned}
-        \dot{x}_{2} & = - A_{22}^{-1} A_{21} A_{11, \text{new}} x_{1} - A_{22}^{-1} A_{21} B_{1, \text{new}} u \\
-    \end{aligned}
-\end{equation}
-
-Fusing equations \ref{eq:dynamics_reduced_simplified},
-\ref{eq:dependent_variable_solution_final}, and
-\ref{eq:dependent_variable_solution}, the new state-space iteration of
-$\mathbf{\dot{x}}$ can be expressed as:
-\begin{equation}
-    \label{eq:final_state_space_iteration}
-    \begin{aligned}
-        \begin{bmatrix}
-            \dot{x}_{1} \\
-            \dot{x}_{2}
-        \end{bmatrix} & =
-        A_{new}
-        \begin{bmatrix}
-            x_{1} \\
-            x_{2}
-        \end{bmatrix}
-        + B_{new} u                                                                  \\
-        A_{new}         & = \begin{bmatrix}
-                                A_{11, \text{new}}                      & 0 \\
-                                - A_{22}^{-1} A_{21} A_{11, \text{new}} & 0
-                            \end{bmatrix} \\
-        B_{new}         & =
-        \begin{bmatrix}
-            B_{1, \text{new}} \\
-            - A_{22}^{-1} A_{21} B_{1, \text{new}}
-        \end{bmatrix}
-    \end{aligned}
-\end{equation}
-
-Equations \ref{eq:dependent_variable_derivative_solution} to
-\ref{eq:final_state_space_iteration} describe how the state moves
-\emph{between} switching instants, while the constraint
-\ref{eq:constraints} holds. They do not say which state the system starts
-from after a switch or diode changes state; that is derived in
-Section~\ref{sec:state_reset}.
-
-In similar fashion, the output equation \ref{eq:state-space-output} can be
-reformulated as:
-
-\begin{equation}
-    \label{eq:output_reduced}
-    \begin{aligned}
-        y       & = C_{1} E \dot{x} + C x + D u                                                          \\
-        y       & = C_{1} E \dot{x} +
-        \begin{bmatrix} C_{01} & C_{02} \end{bmatrix} \begin{bmatrix} x_{1} \\ x_{2} \end{bmatrix} + D u \\
-        y       & = C_{1} E \dot{x} + C_{new} x + D_{new} u                                              \\
-        C_{new} & =
-        \begin{bmatrix}
-            C_{01}-C_{02} A_{22}^{-1}A_{21} & 0
-        \end{bmatrix}                                                              \\
-        D_{new} & = (D-C_{02} A_{22}^{-1} B_{2})
-    \end{aligned}
-\end{equation}
-
-The term $C_{1}E\dot{x}$ is the part of an output that depends on the
-derivatives of the states, for example the voltage across an inductor or the
-current through a capacitor. Between switching instants it is finite and is
-evaluated with \ref{eq:final_state_space_iteration}; it is therefore always
-part of the output. At a topology change the state jumps from $x^{-}$ to
-$x^{+}$ (Section~\ref{sec:state_reset}), and the same term contributes an
-impulse of area $C_{1}E\left(x^{+}-x^{-}\right)$, which is what the diode
-logic of Section~\ref{sec:diode_toggle_logic} examines.
-
-The output can be further reduced by substituting equation
-\ref{eq:final_state_space_iteration} as:
-\begin{equation}
-    \label{eq:output_reduced_final}
-    \begin{aligned}
-        y & = C_{1} E \dot{x} + C_{new} x + D_{new} u                       \\
-        y & = Y_{impulse} + Y_{natural}                                      \\
-        y_{impulse} & = C_{1} E A_{new} x_{k}  + C_{1} E B_{new} u_{k}         \\
-        y_{natural} & = C_{new} x_{k} + D_{new} u_{k}                          \\
-    \end{aligned}
-\end{equation}
-
-\section{State Reset at a Topology Change}
+\subsection{Crossing a Switching Instant}
 \label{sec:state_reset}
 
-When a switch or diode changes state at time $t_{sw}$, the state $x^{-}$
-reached just before $t_{sw}$ was produced by the \emph{old} topology. It
-satisfies the old constraint rows, but in general not the constraint
-\ref{eq:constraints} of the new topology. All matrices in this section belong
-to the new topology. The state must then jump to a value $x^{+}$ that the new
-topology allows. This section derives $x^{+}$.
+This section derives the state reset of a topology: the state $x^{+}$ from
+which it continues, given the state $x^{-}$ produced by the old topology and
+the input $u$ at $t_{sw}$.
 
-\subsection{How far the arriving state is from the new constraint}
-Substituting $x^{-}$ into the right-hand side of \ref{eq:constraints} gives the
-residual
+\paragraph{Why the state has to jump.}
+The arriving state $x^{-}$ satisfies the constraints of the old topology, but
+in general not those of the new one. Substituting it into the right-hand side
+of \eqref{eq:constraints} gives the residual
 \begin{equation}
     \label{eq:reset_residual}
-    r = A_{21} x_{1}^{-} + A_{22} x_{2}^{-} + B_{2} u .
+    r = A_{21}x_{1}^{-} + A_{22}x_{2}^{-} + B_{2}u .
 \end{equation}
-If $r = 0$, the arriving state is already consistent and nothing jumps. If
-$r \neq 0$, write the jump as $x^{+} = x^{-} + \Delta x$ with
-$\Delta x = (\Delta x_{1}, \Delta x_{2})$. There are $n = n_{1} + n_{2}$
-unknowns, so $n$ equations are needed.
+If $r \neq 0$, the arriving state is not allowed by the new topology, and the
+state must jump. (If $r = 0$, the reset leaves the state unchanged, as shown
+after \eqref{eq:reset_jump}.) There are $n = n_{1} + n_{2}$ unknowns in
+$x^{+}$, so $n$ equations are needed. The constraint rows supply $n_{2}$ of
+them and the dynamic rows the other $n_{1}$.
 
-\subsection{First condition: the new state satisfies the constraint}
-Requiring \ref{eq:constraints} to hold for $x^{+}$ and replacing $x^{+}$ by
-$x^{-} + \Delta x$ gives
+\paragraph{First condition: the new state satisfies the constraint.}
+The constraint rows hold at every instant after $t_{sw}$, so they also hold
+for $x^{+}$. Applying \eqref{eq:dependent_variable_solution} to $x^{+}$,
 \begin{equation}
-    \begin{aligned}
-        0 & = A_{21}\left(x_{1}^{-}+\Delta x_{1}\right) + A_{22}\left(x_{2}^{-}+\Delta x_{2}\right) + B_{2} u \\
-          & = r + A_{21}\Delta x_{1} + A_{22}\Delta x_{2},
-    \end{aligned}
+    \label{eq:reset_constraint}
+    A_{21}x_{1}^{+} + A_{22}x_{2}^{+} + B_{2}u = 0
+    \quad\Longleftrightarrow\quad
+    x_{2}^{+} = -A_{22}^{-1}\left(A_{21}x_{1}^{+} + B_{2}u\right).
 \end{equation}
-so that
-\begin{equation}
-    \label{eq:reset_dx2}
-    \Delta x_{2} = -A_{22}^{-1}\left(A_{21}\Delta x_{1} + r\right).
-\end{equation}
-These are $n_{2}$ equations. They fix $\Delta x_{2}$ once $\Delta x_{1}$ is
-known, but say nothing about $\Delta x_{1}$ itself.
+These $n_{2}$ equations fix $x_{2}^{+}$ once $x_{1}^{+}$ is known, but say
+nothing about $x_{1}^{+}$ itself.
 
-\subsection{Second condition: charge and flux linkage are conserved}
-The remaining $n_{1}$ equations come from the dynamic rows
-\ref{eq:dynamics}. Let the switching act over a short interval
-$[t_{sw}, t_{sw}+\varepsilon]$ and integrate \ref{eq:dynamics} over it. On the
-left, $M_{f11}$ and $M_{f12}$ are constant, so
+\paragraph{Second condition: charge and flux linkage are conserved.}
+The remaining $n_{1}$ equations come from the dynamic rows. Replace the
+instantaneous switching by a fast, continuous transition of duration
+$\varepsilon$ that starts from $x(t_{sw}) = x^{-}$ and ends at $x^{+}$, and
+let $\varepsilon \to 0$. The constraint rows \eqref{eq:constraints} cannot hold
+during the transition, since $x^{-}$ violates them; they describe the switch
+in its final state. The dynamic rows \eqref{eq:dynamics} do hold, because by
+\ref{prop:finite_rhs} the only switch quantities they could contain stay
+bounded however the switch makes the transition. Integrating
+\eqref{eq:dynamics} over $[t_{sw}, t_{sw}+\varepsilon]$, the left-hand side
+is exactly
 \begin{equation}
     \int_{t_{sw}}^{t_{sw}+\varepsilon}\left(M_{f11}\dot{x}_{1} + M_{f12}\dot{x}_{2}\right)dt
-    \;\xrightarrow{\;\varepsilon\to 0\;}\; M_{f11}\Delta x_{1} + M_{f12}\Delta x_{2}.
+    = M_{f11}\left(x_{1}^{+} - x_{1}^{-}\right) + M_{f12}\left(x_{2}^{+} - x_{2}^{-}\right),
 \end{equation}
-This does not vanish: $\dot{x}$ is a spike of height about
-$\Delta x/\varepsilon$ and width $\varepsilon$, whose area stays $\Delta x$.
-On the right, the row reduction has eliminated every switch, diode and meter
-quantity, so the integrand contains only states and inputs. They may step but
-stay finite, bounded by some $F$ on the interval, hence
+because $M_{f11}$ and $M_{f12}$ are constant. In general this does not vanish
+as $\varepsilon \to 0$: $\dot{x}$ becomes a pulse of width $\varepsilon$ and
+fixed area $x^{+} - x^{-}$, a Dirac impulse in the limit. The right-hand side
+contains only states, inputs and bounded switch quantities. They may change
+quickly, but they are bounded on the interval by some $F$ that does not
+depend on $\varepsilon$, so
 \begin{equation}
     \left|\int_{t_{sw}}^{t_{sw}+\varepsilon}\left(A_{11}x_{1} + A_{12}x_{2} + B_{1}u\right)dt\right|
     \le F\varepsilon \;\xrightarrow{\;\varepsilon\to 0\;}\; 0 .
 \end{equation}
-Therefore
+Equating the two sides gives
 \begin{equation}
     \label{eq:reset_conservation}
-    M_{f11}\Delta x_{1} + M_{f12}\Delta x_{2} = 0
-    \quad\Longleftrightarrow\quad
     M_{f11}x_{1}^{+} + M_{f12}x_{2}^{+} = M_{f11}x_{1}^{-} + M_{f12}x_{2}^{-}.
 \end{equation}
-Because $M_{f} = ME$ and $E$ holds the capacitances and (mutual) inductances,
-each row of $M_{f}x$ is a sum of capacitor charges or of inductor flux
-linkages. Equation \ref{eq:reset_conservation} therefore states that these
-charges and flux linkages are the same just after the switching instant as
-just before it, which is the classical conservation law for ideal switching
-networks~\cite{Massarini921362, PLECSAlgorithm794588}. The impulsive switch
-current only moves charge between states; it cannot create or destroy it.
-The argument assumes the states remain finite through the switching instant,
-which holds for the index-1 networks the method already requires.
+By \ref{prop:charge_rows}, this states that the charges and flux linkages of
+the dynamic rows are the same just after the switching instant as just before
+it, which is the classical conservation law of ideal switched
+networks~\cite{Massarini921362, PLECSAlgorithm794588}. The impulsive current
+of a closing switch flows out of one capacitor and into another that shares
+the same dynamic row (see the example below), so it moves charge between
+states without changing the row's total. The argument assumes that the states
+themselves stay finite through the switching instant; this is consistent with
+the index-one condition introduced below.
 
-\subsection{Solving for the new state}
-Substituting \ref{eq:reset_dx2} into \ref{eq:reset_conservation} and
-collecting the $\Delta x_{1}$ terms gives
+Together, the two conditions are $n$ linear equations for $x^{+}$:
 \begin{equation}
-    \left(M_{f11} - M_{f12}A_{22}^{-1}A_{21}\right)\Delta x_{1} = M_{f12}A_{22}^{-1} r .
+    \label{eq:reset_system}
+    \begin{bmatrix}
+        M_{f11} & M_{f12} \\
+        A_{21}  & A_{22}
+    \end{bmatrix} x^{+}
+    =
+    \begin{bmatrix}
+        M_{f11} & M_{f12} \\
+        0       & 0
+    \end{bmatrix} x^{-}
+    +
+    \begin{bmatrix}
+        0 \\
+        -B_{2}
+    \end{bmatrix} u .
 \end{equation}
-The matrix on the left is
-$S = M_{f11} - M_{f12}A_{22}^{-1}A_{21}$, the same matrix that multiplies
-$\dot{x}_{1}$ in \ref{eq:dynamics_reduced} and is inverted in
-\ref{eq:dynamics_reduced_simplified}. Hence
-$\Delta x_{1} = S^{-1}M_{f12}A_{22}^{-1} r$. Adding $\Delta x_{1}$ to
-$x_{1}^{-}$, replacing $r$ by \ref{eq:reset_residual} and using
-$I + S^{-1}M_{f12}A_{22}^{-1}A_{21} = S^{-1}\left(S + M_{f12}A_{22}^{-1}A_{21}\right) = S^{-1}M_{f11}$
-yields
+
+\paragraph{Solving the two conditions.}
+Eliminating $x_{2}^{+}$ from \eqref{eq:reset_system}, that is, replacing
+$x_{2}^{+}$ in \eqref{eq:reset_conservation} with \eqref{eq:reset_constraint},
+gives
+\begin{equation}
+    M_{f11}x_{1}^{+} - M_{f12}A_{22}^{-1}\left(A_{21}x_{1}^{+} + B_{2}u\right)
+    = M_{f11}x_{1}^{-} + M_{f12}x_{2}^{-}.
+\end{equation}
+Collecting the terms in $x_{1}^{+}$ on the left and moving the input term to
+the right,
+\begin{equation}
+    \label{eq:reset_collected}
+    S\, x_{1}^{+} = M_{f11}x_{1}^{-} + M_{f12}x_{2}^{-} + M_{f12}A_{22}^{-1}B_{2}u ,
+\end{equation}
+with
+\begin{equation}
+    \label{eq:S_def}
+    S = M_{f11} - M_{f12}A_{22}^{-1}A_{21} .
+\end{equation}
+$S$ is the Schur complement of $A_{22}$ in the matrix on the left of
+\eqref{eq:reset_system}, whose determinant is therefore
+$\det A_{22}\cdot\det S$. The reset is unique exactly when this matrix is
+invertible, that is, when $S$ is. This is also the standard condition for the
+linear differential-algebraic system \eqref{eq:state-space-dependent-expand}
+to have index one, and we assume it; the implementation inverts $A_{22}$ and
+$S$ when it builds the matrices of each topology. Multiplying
+\eqref{eq:reset_collected} by $S^{-1}$ and then using
+\eqref{eq:reset_constraint} gives the state after the switching instant:
 \begin{equation}
     \label{eq:reset_solution}
     \begin{aligned}
@@ -2275,76 +2228,248 @@ yields
         x_{2}^{+} & = -A_{22}^{-1}\left(A_{21}x_{1}^{+} + B_{2}u\right).
     \end{aligned}
 \end{equation}
-The same result follows directly from \ref{eq:reset_conservation}: replacing
-$x_{2}^{+}$ by the second line turns its left-hand side into
-$S x_{1}^{+} - M_{f12}A_{22}^{-1}B_{2}u$.
 
-In matrix form the reset is
+\paragraph{Example.}
+Let a switch connect capacitor $C_{a}$, fed from a source $V_{in}$ through a
+resistor $R_{a}$, to capacitor $C_{b}$, loaded by a resistor $R_{b}$. After the
+switch closes, the two capacitors share one node, and the topology has one
+dynamic row and one constraint row:
+\begin{equation}
+    C_{a}\dot{v}_{a} + C_{b}\dot{v}_{b} = \frac{V_{in} - v_{a}}{R_{a}} - \frac{v_{b}}{R_{b}},
+    \qquad
+    0 = v_{a} - v_{b} .
+\end{equation}
+The switch current appears in neither row. With $x_{1} = v_{a}$ and
+$x_{2} = v_{b}$: $M_{f11} = C_{a}$, $M_{f12} = C_{b}$, $A_{21} = 1$,
+$A_{22} = -1$, $B_{2} = 0$ and $S = C_{a} + C_{b}$, and
+\eqref{eq:reset_solution} gives
+\begin{equation}
+    v_{a}^{+} = v_{b}^{+} = \frac{C_{a}v_{a}^{-} + C_{b}v_{b}^{-}}{C_{a} + C_{b}} ,
+\end{equation}
+the common voltage at which the total charge is unchanged. Choosing
+$x_{1} = v_{b}$ instead gives the same result. For $C_{a} = C_{b}$,
+$v_{a}^{-} = 10$~V and $v_{b}^{-} = 0$~V, both capacitors are at 5~V after the
+switching instant. Half of the stored energy is lost; it is dissipated by the
+impulsive switch current.
+
+\paragraph{Size of the jump.}
+Subtracting
+$S x_{1}^{-} = M_{f11}x_{1}^{-} - M_{f12}A_{22}^{-1}A_{21}x_{1}^{-}$ from both
+sides of \eqref{eq:reset_collected} leaves $S\left(x_{1}^{+} - x_{1}^{-}\right)$
+on the left and, on the right,
+\begin{equation}
+    \begin{aligned}
+        M_{f12}x_{2}^{-} + M_{f12}A_{22}^{-1}B_{2}u + M_{f12}A_{22}^{-1}A_{21}x_{1}^{-}
+        & = M_{f12}A_{22}^{-1}\left(A_{21}x_{1}^{-} + A_{22}x_{2}^{-} + B_{2}u\right) \\
+        & = M_{f12}A_{22}^{-1}\, r ,
+    \end{aligned}
+\end{equation}
+with $r$ from \eqref{eq:reset_residual}. Hence
+\begin{equation}
+    \label{eq:reset_jump}
+    x_{1}^{+} - x_{1}^{-} = S^{-1}M_{f12}A_{22}^{-1}\, r .
+\end{equation}
+The independent states therefore jump only if the arriving state violates the
+new constraint ($r \neq 0$) \emph{and} a dynamic row contains both independent
+and dependent states ($M_{f12} \neq 0$), as in the example. If $r = 0$, then
+$x_{1}^{+} = x_{1}^{-}$, and \eqref{eq:reset_constraint} together with $r = 0$
+gives $x_{2}^{+} = x_{2}^{-}$: a state that already satisfies the new
+constraint does not change.
+
+\paragraph{Matrix form.}
+Written out for $x^{-}$ and $u$, \eqref{eq:reset_solution} is
+$x^{+} = J x^{-} + K u$ with
 \begin{equation}
     \label{eq:reset_matrix}
-    \begin{aligned}
-        x^{+} & = J x^{-} + K u,                                                                               \\
-        J     & = \begin{bmatrix}
-                      S^{-1}M_{f11}                    & S^{-1}M_{f12}                    \\
-                      -A_{22}^{-1}A_{21}S^{-1}M_{f11} & -A_{22}^{-1}A_{21}S^{-1}M_{f12}
-                  \end{bmatrix}, \quad
+    \begin{gathered}
+        J = \begin{bmatrix}
+                S^{-1}M_{f11}                   & S^{-1}M_{f12}                   \\
+                -A_{22}^{-1}A_{21}S^{-1}M_{f11} & -A_{22}^{-1}A_{21}S^{-1}M_{f12}
+            \end{bmatrix}, \\[6pt]
         K = \begin{bmatrix}
                 S^{-1}M_{f12}A_{22}^{-1}B_{2} \\
                 -A_{22}^{-1}\left(A_{21}S^{-1}M_{f12}A_{22}^{-1} + I\right)B_{2}
             \end{bmatrix}.
+    \end{gathered}
+\end{equation}
+The implementation relies on three properties of this reset.
+\begin{enumerate}
+    \item $J$ and $K$ depend only on the topology that is entered, so they are
+          precomputed with its other matrices.
+    \item The reset does not depend on which states the assignment declares
+          independent. Its defining equations \eqref{eq:reset_system} consist
+          of the dynamic rows of $M_{f}$ and the constraint rows of $A$, and
+          another choice of independent states only reorders their columns
+          and the entries of $x$, which does not change the solution.
+    \item Since every $x^{+}$ satisfies the constraint, and a state that
+          satisfies it is left unchanged, applying the reset twice gives the
+          same result as applying it once:
+          $J\left(Jx + Ku\right) + Ku = Jx + Ku$ for every $x$ and $u$, that is
+          $J^{2} = J$ and $JK = 0$. The reset can therefore be applied at
+          every time step, without testing whether the topology changed.
+\end{enumerate}
+
+\subsection{Between Switching Instants}
+\label{sec:between_switching}
+
+After the reset, the state satisfies the constraint \eqref{eq:constraints},
+and it keeps satisfying it at every instant until the next switching instant.
+A relation that holds at every instant of an interval may be differentiated
+on that interval:
+\begin{equation}
+    \label{eq:dependent_variable_derivative_solution}
+    A_{21}\dot{x}_{1} + A_{22}\dot{x}_{2} + B_{2}\dot{u} = 0
+    \quad\Longrightarrow\quad
+    \dot{x}_{2} = -A_{22}^{-1}\left(A_{21}\dot{x}_{1} + B_{2}\dot{u}\right)
+    = -A_{22}^{-1}A_{21}\dot{x}_{1}.
+\end{equation}
+The last step uses $\dot{u} = 0$: the input is held constant over each time
+step, and the reset at the next step removes the small residual left when it
+changes (Section~\ref{sec:discrete_time}). Across a switching instant the
+constraint cannot be differentiated, because it does not hold before the
+instant; Section~\ref{sec:keep_independent} shows what goes wrong if it is.
+
+Substituting $x_{2}$ from \eqref{eq:dependent_variable_solution} and
+$\dot{x}_{2}$ from \eqref{eq:dependent_variable_derivative_solution} into the
+dynamic rows \eqref{eq:dynamics} gives
+\begin{equation}
+    M_{f11}\dot{x}_{1} - M_{f12}A_{22}^{-1}A_{21}\dot{x}_{1}
+    = A_{11}x_{1} - A_{12}A_{22}^{-1}\left(A_{21}x_{1} + B_{2}u\right) + B_{1}u ,
+\end{equation}
+and collecting terms,
+\begin{equation}
+    \label{eq:dynamics_reduced}
+    S\,\dot{x}_{1} = \left(A_{11} - A_{12}A_{22}^{-1}A_{21}\right)x_{1} + \left(B_{1} - A_{12}A_{22}^{-1}B_{2}\right)u .
+\end{equation}
+The matrix that multiplies $\dot{x}_{1}$ is the same $S$ as in the reset.
+Multiplying by $S^{-1}$ gives an ordinary state equation for the independent
+states,
+\begin{equation}
+    \label{eq:dynamics_reduced_simplified}
+    \begin{aligned}
+        \dot{x}_{1}         & = A_{11,\mathrm{new}}\, x_{1} + B_{1,\mathrm{new}}\, u,   \\
+        A_{11,\mathrm{new}} & = S^{-1}\left(A_{11} - A_{12}A_{22}^{-1}A_{21}\right), \\
+        B_{1,\mathrm{new}}  & = S^{-1}\left(B_{1} - A_{12}A_{22}^{-1}B_{2}\right),
     \end{aligned}
 \end{equation}
-$J$ and $K$ depend only on the topology and are precomputed with the other
-matrices. They satisfy $J^{2} = J$ and $JK = 0$: applying the reset to a state
-that is already consistent ($r = 0$) leaves it unchanged, so the reset can be
-applied at every time step without testing whether the topology changed.
+and \eqref{eq:dependent_variable_derivative_solution} gives the derivatives of
+the dependent states:
+\begin{equation}
+    \label{eq:dependent_variable_solution_final}
+    \dot{x}_{2} = -A_{22}^{-1}A_{21}A_{11,\mathrm{new}}\, x_{1} - A_{22}^{-1}A_{21}B_{1,\mathrm{new}}\, u .
+\end{equation}
+Stacking \eqref{eq:dynamics_reduced_simplified} and
+\eqref{eq:dependent_variable_solution_final} gives the state equation of the
+topology for the full state, $\dot{x} = A_{\mathrm{new}}\, x + B_{\mathrm{new}}\, u$ with
+\begin{equation}
+    \label{eq:final_state_space_iteration}
+    A_{\mathrm{new}} = \begin{bmatrix}
+                    A_{11,\mathrm{new}}                      & 0 \\
+                    -A_{22}^{-1}A_{21}A_{11,\mathrm{new}} & 0
+                \end{bmatrix}, \qquad
+    B_{\mathrm{new}} = \begin{bmatrix}
+                    B_{1,\mathrm{new}} \\
+                    -A_{22}^{-1}A_{21}B_{1,\mathrm{new}}
+                \end{bmatrix}.
+\end{equation}
+The columns of $A_{\mathrm{new}}$ that multiply $x_{2}$ are zero because $x_{2}$ is
+determined by $x_{1}$ and $u$. This form is therefore valid only for states
+that satisfy the constraint, which the reset guarantees.
 
-\subsection{Relation to keeping the independent states}
-A simpler rule keeps the independent states and recomputes the dependent ones
-from them, $x_{1}^{+} = x_{1}^{-}$ and
-$x_{2}^{+} = -A_{22}^{-1}A_{21}x_{1}^{-}$, i.e.
+\subsection{Reduced Output Equation}
+\label{sec:output_reduction}
+
+The output equation \eqref{eq:state-space-output} is reduced in the same way.
+Partition $C = \bigl[\,C_{01}\;\; C_{02}\,\bigr]$ like $x$ (the subscript $0$
+distinguishes these blocks from $C_{1}$ of \eqref{eq:state-space-output}).
+Replacing $x_{2}$ with \eqref{eq:dependent_variable_solution} gives
+\begin{equation}
+    \label{eq:output_reduced}
+    \begin{aligned}
+        y               & = C_{1}E\dot{x} + C_{01}x_{1} + C_{02}x_{2} + Du = C_{1}E\dot{x} + C_{\mathrm{new}}\, x + D_{\mathrm{new}}\, u, \\
+        C_{\mathrm{new}} & = \bigl[\,C_{01} - C_{02}A_{22}^{-1}A_{21} \;\;\; 0\,\bigr], \qquad
+        D_{\mathrm{new}} = D - C_{02}A_{22}^{-1}B_{2} .
+    \end{aligned}
+\end{equation}
+The term $C_{1}E\dot{x}$ is the part of an output that depends on the
+derivatives of the states, for example the voltage across an inductor or the
+current through a capacitor. Between switching instants it is finite, and
+replacing $\dot{x}$ with \eqref{eq:final_state_space_iteration} gives
+\begin{equation}
+    \label{eq:output_reduced_final}
+    \begin{aligned}
+        y                     & = y_{\mathrm{impulse}} + y_{\mathrm{natural}},                \\
+        y_{\mathrm{impulse}}  & = C_{1}EA_{\mathrm{new}}\, x + C_{1}EB_{\mathrm{new}}\, u, \\
+        y_{\mathrm{natural}}  & = C_{\mathrm{new}}\, x + D_{\mathrm{new}}\, u .
+    \end{aligned}
+\end{equation}
+The derivative part is called $y_{\mathrm{impulse}}$, as in the implementation,
+because it is the part that becomes an impulse at a switching instant: there
+$\dot{x}$ contains a Dirac impulse of area $x^{+} - x^{-}$, so
+$C_{1}E\dot{x}$ contains an impulse of area $C_{1}E\left(x^{+} - x^{-}\right)$.
+The diode logic of Section~\ref{sec:diode_toggle_logic} examines the sign of
+this area.
+
+\subsection{Why the Independent States Cannot Simply Be Kept}
+\label{sec:keep_independent}
+
+A simpler rule for the switching instant keeps the independent states and
+recomputes the dependent ones from them, $x_{1}^{+} = x_{1}^{-}$ and
+$x_{2}^{+} = -A_{22}^{-1}A_{21}x_{1}^{-}$, that is
 \begin{equation}
     \label{eq:A_dependent}
-    x^{+} = A_{dependent}\, x^{-}, \qquad
-    A_{dependent} = \begin{bmatrix} I & 0 \\ -A_{22}^{-1}A_{21} & 0 \end{bmatrix}.
+    x^{+} = A_{\mathrm{dependent}}\, x^{-}, \qquad
+    A_{\mathrm{dependent}} = \begin{bmatrix} I & 0 \\ -A_{22}^{-1}A_{21} & 0 \end{bmatrix}.
 \end{equation}
-This is what one obtains by integrating the reduced model
-\ref{eq:dynamics_reduced} across $t_{sw}$. That step is not valid: the reduced
-model is built from \ref{eq:dependent_variable_derivative_solution}, the time
-derivative of the constraint, and differentiating the constraint requires it
-to hold on both sides of the instant, which it does not when $r \neq 0$.
-Equation \ref{eq:reset_solution} shows that $\Delta x_{1} = 0$ only when
-$M_{f12}A_{22}^{-1}r = 0$, in practice when $M_{f12} = 0$, i.e.\ when the
-kept and the overwritten states never share a charge or flux row. Then
-$S = M_{f11}$ and $J$ reduces to $A_{dependent}$ (with $K$ restoring the
-$-A_{22}^{-1}B_{2}u$ term that \ref{eq:A_dependent} omits). Capacitors that
+This rule was used in the original version of this work. It appears to follow
+from the reduced model \eqref{eq:dynamics_reduced}: integrating it across
+$t_{sw}$ gives $S\left(x_{1}^{+} - x_{1}^{-}\right) \to 0$, because its
+right-hand side is finite, so $x_{1}$ would be continuous. That step is not
+valid. The reduced model was built from
+\eqref{eq:dependent_variable_derivative_solution}, the derivative of the
+constraint, which holds only where the constraint holds on both sides. Across
+$t_{sw}$ the constraint goes from violated, with residual $r$, to satisfied.
+Integrating the derivative of the constraint across $t_{sw}$ would give
+$A_{21}\left(x_{1}^{+} - x_{1}^{-}\right) + A_{22}\left(x_{2}^{+} - x_{2}^{-}\right) = 0$,
+whereas \eqref{eq:reset_constraint} and \eqref{eq:reset_residual} give
+$-r$ on the right. That missing $r$ is what makes the independent states jump
+in \eqref{eq:reset_jump}.
+
+By \eqref{eq:reset_jump}, the two rules agree on $x_{1}^{+}$ only when
+$M_{f12}A_{22}^{-1}r = 0$, in practice when $M_{f12} = 0$, i.e.\ when no
+dynamic row contains both an independent and a dependent state. Then
+$S = M_{f11}$, $J$ reduces to $A_{\mathrm{dependent}}$, and $K$ adds the
+$-A_{22}^{-1}B_{2}u$ term that \eqref{eq:A_dependent} omits. Capacitors that
 become connected in parallel, inductors that become connected in series and
 magnetically coupled windings all have $M_{f12} \neq 0$.
 
-In that case the result of \ref{eq:A_dependent} depends on which states the
-assignment of Section~\ref{sec:handle_dependent_variables} happens to declare
-independent, a choice that is not unique. For example, when a switch connects
-a capacitor charged to 10~V in parallel with an equal, empty capacitor,
-\ref{eq:A_dependent} gives either 10~V or 0~V on both, depending on the element
-names, whereas \ref{eq:reset_solution} gives 5~V for every valid choice. In
-the Half-Bridge LLC converter of Chapter~\ref{chap:experiment} the two rules differ by more than
-0.5~A at 676 of 1{,}635 topology changes over 4~ms, and in 12 of them
-\ref{eq:A_dependent} increases the stored energy (by up to 37\%), which a
-passive network cannot do. With \ref{eq:reset_solution} the stored energy
-never increases across a topology change (checked at every change in the same
-run); the energy that is lost is the energy an ideal switch dissipates when it
-connects states at different levels.
+In that case the result of \eqref{eq:A_dependent} depends on which states the
+assignment declares independent, a choice that is not unique. In the
+two-capacitor example of Section~\ref{sec:state_reset},
+\eqref{eq:A_dependent} gives 10~V on both capacitors if $v_{a}$ is chosen as
+the independent state and 0~V if $v_{b}$ is, which creates or destroys charge,
+whereas \eqref{eq:reset_solution} gives 5~V for either choice. In the
+Half-Bridge LLC converter of Chapter~\ref{chap:experiment} the two rules differ
+by more than 0.5~A at 676 of 1{,}635 topology changes over 4~ms, and in 12 of
+them \eqref{eq:A_dependent} increases the stored energy (by up to 37\%).
+With \eqref{eq:reset_solution} the stored energy did not increase at any
+topology change of the same run, so these increases are an artifact of
+\eqref{eq:A_dependent}. The energy that \eqref{eq:reset_solution} loses is the
+energy an ideal switch dissipates when it connects states at different
+levels.
 
 \section{Discrete-Time Implementation}
+\label{sec:discrete_time}
 
 \subsection{Next State Logic}
 Between switching instants the system is linear and time-invariant. Starting
-from the reset state $x_{k}^{+} = J x_{k} + K u_{k}$ and holding the input
+from the reset state $x_{k}^{+} = J x_{k} + K u_{k}$, in which $x_{k}$ plays
+the role of $x^{-}$, and holding the input
 constant over the step, the exact solution after one step $\Delta t$ is
 \begin{equation}
     \label{eq:next_state_calculation}
     \begin{aligned}
-        x_{k+1} & = e^{A_{new} \Delta t} x_{k}^{+} + \int_{0}^{\Delta t} e^{A_{new} \tau} d\tau \, B_{new} u_{k}
+        x_{k+1} & = e^{A_{\mathrm{new}} \Delta t} x_{k}^{+} + \int_{0}^{\Delta t} e^{A_{\mathrm{new}} \tau} d\tau \, B_{\mathrm{new}} u_{k}
                   = A_{d}\, x_{k}^{+} + B_{d}\, u_{k}.
     \end{aligned}
 \end{equation}
@@ -2353,39 +2478,39 @@ Folding the reset into the precomputed matrices, one time step is
     \label{eq:discrete_time_state_space}
     \begin{aligned}
         x_{k+1} & = \left(A_{d} J\right) x_{k} + \left(A_{d} K + B_{d}\right) u_{k},                                                 \\
-        y_{k}   & = \left(C_{new} + C_{1}EA_{new}\right)\left(J x_{k} + K u_{k}\right) + \left(D_{new} + C_{1}EB_{new}\right) u_{k},
+        y_{k}   & = \left(C_{\mathrm{new}} + C_{1}EA_{\mathrm{new}}\right)\left(J x_{k} + K u_{k}\right) + \left(D_{\mathrm{new}} + C_{1}EB_{\mathrm{new}}\right) u_{k},
     \end{aligned}
 \end{equation}
 so the output at $t_{k}$ is evaluated at the consistent state $x_{k}^{+}$, and
 both the natural and the $C_{1}E\dot{x}$ part of
-\ref{eq:output_reduced_final} are always included. The matrices have the
+\eqref{eq:output_reduced_final} are always included. The matrices have the
 same shapes as without the reset, so the reset costs nothing at run time. One
 consequence is visible at $t = 0$: the Half-Bridge LLC converter's primary
 voltage is 85.0~V there (PLECS: 85.3~V), whereas evaluating the output at the
 inconsistent initial state and dropping the $C_{1}E\dot{x}$ part gives 0~V.
-Because $A_{21}$, $A_{22}$ annihilate the columns of $A_{new}$ and $B_{new}$,
+Because $A_{21}$, $A_{22}$ annihilate the columns of $A_{\mathrm{new}}$ and $B_{\mathrm{new}}$,
 the step keeps the state on the constraint for a constant input; when the
 input changes between steps, the reset of the next step corrects the small
 resulting residual.
 
 \subsection{Discretization}
-The matrices $A_{d}$ and $B_{d}$ in \ref{eq:next_state_calculation} can be
+The matrices $A_{d}$ and $B_{d}$ in \eqref{eq:next_state_calculation} can be
 approximated with numerical integration methods such as Forward Euler,
 Trapezoidal, or Pad\'e approximants~\cite{Kiffe2018Echtzeitsimulation}. Since
 they are computed once per topology, they can also be computed exactly with
 the matrix exponential of an augmented matrix (zero-order hold):
 \begin{equation}
     \label{eq:exact_zoh}
-    \exp\left(\begin{bmatrix} A_{new} & B_{new} \\ 0 & 0 \end{bmatrix}\Delta t\right)
+    \exp\left(\begin{bmatrix} A_{\mathrm{new}} & B_{\mathrm{new}} \\ 0 & 0 \end{bmatrix}\Delta t\right)
     = \begin{bmatrix} A_{d} & B_{d} \\ 0 & I \end{bmatrix}.
 \end{equation}
 This is exact for a piecewise-constant input and inherits the stability of
 the circuit, at no run-time cost.
 
 The Pad\'e $0/3$ approximant uses
-$e^{z} \approx 1/\left(1 - z + z^{2}/2 - z^{3}/6\right)$ with $z = A_{new}\Delta t$,
+$e^{z} \approx 1/\left(1 - z + z^{2}/2 - z^{3}/6\right)$ with $z = A_{\mathrm{new}}\Delta t$,
 and
-$B_{d} = \Delta t\left(I - z/2 + z^{2}/6\right)\left(1 - z + z^{2}/2 - z^{3}/6\right)^{-1}B_{new}$.
+$B_{d} = \Delta t\left(I - z/2 + z^{2}/6\right)\left(1 - z + z^{2}/2 - z^{3}/6\right)^{-1}B_{\mathrm{new}}$.
 (The implementation used for the original version of this work had $-1/3$
 instead of $-1/6$ as the cubic coefficient, which reduced it to second order.)
 Pad\'e approximants $p/q$ are A-stable only for $p \le q \le p+2$
@@ -2413,46 +2538,48 @@ contradict each other and cause unnecessary numerical
 oscillation~\cite{DspaceHIL9570187}.
 
 The area of the impulse in the diode quantity caused by the reset follows from
-\ref{eq:output_reduced} and \ref{eq:reset_matrix}:
+the unreduced output equation \eqref{eq:state-space-output}, whose term
+$C_{1}E\dot{x}$ integrates to $C_{1}E\left(x^{+}-x^{-}\right)$, and from
+\eqref{eq:reset_matrix}:
 \begin{equation}
     \label{eq:diode_impulse_response}
     \int_{t_{sw}^{-}}^{t_{sw}^{+}} y\,dt = C_{1}E\left(x^{+} - x^{-}\right)
     = C_{1}E\left[\left(J - I\right)x + K u\right],
 \end{equation}
 where only the rows of the diode's voltmeter (diode OFF) or ammeter (diode ON)
-are used. This replaces $C_{1}E\left(A_{dependent} - I\right)x$ of the
+are used. This replaces $C_{1}E\left(A_{\mathrm{dependent}} - I\right)x$ of the
 original formulation.
 
 The present value of the diode quantity is the output
-\ref{eq:discrete_time_state_space} evaluated at the reset state, and its
+\eqref{eq:discrete_time_state_space} evaluated at the reset state, and its
 prediction for the next time step uses the Forward Euler
 method~\cite{DspaceHIL9570187}:
 \begin{equation}
     \label{eq:diode_next_state_prediction}
     \begin{aligned}
-        y                         & = (C_{1} E A_{new}+ C_{new} ) x^{+} + (C_{1} E B_{new} + D_{new}) u            \\
-        \dot{y}                   & \approx  (C_{1} E A_{new}+ C_{new} ) \dot{x} = (C_{1} E A_{new}+ C_{new} )(A_{new} x^{+} + B_{new} u) \\
-        y_{next}                  & \approx y + \dot{y}\,\Delta t .
+        y                         & = (C_{1} E A_{\mathrm{new}}+ C_{\mathrm{new}} ) x^{+} + (C_{1} E B_{\mathrm{new}} + D_{\mathrm{new}}) u            \\
+        \dot{y}                   & \approx  (C_{1} E A_{\mathrm{new}}+ C_{\mathrm{new}} ) \dot{x} = (C_{1} E A_{\mathrm{new}}+ C_{\mathrm{new}} )(A_{\mathrm{new}} x^{+} + B_{\mathrm{new}} u) \\
+        y_{\mathrm{next}}                  & \approx y + \dot{y}\,\Delta t .
     \end{aligned}
 \end{equation}
 
 The final diode state decision is made based on the following logic:
 \begin{itemize}
     \item If the topology changed at this step (an external switch toggled):
-          \subitem if the diode is OFF and $V_{D_{impulse}} > 0$: turn it ON;
-          \subitem if the diode is ON and $I_{D_{impulse}} < 0$: turn it OFF.
+          \subitem if the diode is OFF and $V_{D,\mathrm{impulse}} > 0$: turn it ON;
+          \subitem if the diode is ON and $I_{D,\mathrm{impulse}} < 0$: turn it OFF.
     \item Otherwise:
-          \subitem if the diode is OFF and $V_{D} > 0$ and $V_{D_{next}} > 0$: turn it ON;
-          \subitem if the diode is ON and $I_{D} < 0$ and $I_{D_{next}} < 0$: turn it OFF.
+          \subitem if the diode is OFF and $V_{D} > 0$ and $V_{D,\mathrm{next}} > 0$: turn it ON;
+          \subitem if the diode is ON and $I_{D} < 0$ and $I_{D,\mathrm{next}} < 0$: turn it OFF.
 \end{itemize}
 
-$V_{D_{impulse}}$ and $I_{D_{impulse}}$ are given by
-\ref{eq:diode_impulse_response}, not by the $y_{impulse}$ term of
-\ref{eq:output_reduced_final}: the decision needs the impulse caused by the
-jump of the state, while $y_{impulse}$ is the finite derivative-dependent part
+$V_{D,\mathrm{impulse}}$ and $I_{D,\mathrm{impulse}}$ are given by
+\eqref{eq:diode_impulse_response}, not by the $y_{\mathrm{impulse}}$ term of
+\eqref{eq:output_reduced_final}: the decision needs the impulse caused by the
+jump of the state, while $y_{\mathrm{impulse}}$ is the finite derivative-dependent part
 of the output~\cite{PLECSHIL8508021,Massarini611264,MassarinStateSpaceSimulation551005}.
-$V_{D}$, $I_{D}$ and $V_{D_{next}}$, $I_{D_{next}}$ are the present value and
-the prediction from \ref{eq:diode_next_state_prediction}, as suggested
+$V_{D}$, $I_{D}$ and $V_{D,\mathrm{next}}$, $I_{D,\mathrm{next}}$ are the present value and
+the prediction from \eqref{eq:diode_next_state_prediction}, as suggested
 by~\cite{DspaceHIL9570187}.
 
 Many entries of $C_{1}E(J - I)$ are exactly zero in exact arithmetic, and for

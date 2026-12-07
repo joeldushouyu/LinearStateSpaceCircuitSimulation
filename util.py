@@ -321,10 +321,10 @@ def apply_inductance_capactiance_to_state_matrix(
 
 
     A22_inverse = np.linalg.inv(A22)
-    S = M11 - M12 @ A22_inverse @ A21          # thesis (4.16): S x1' = ...
+    S = M11 - M12 @ A22_inverse @ A21          # thesis (4.23); S x1' = ... is (4.32)
     S_inv = np.linalg.inv(S)
 
-    # Reduced dynamics between switching instants, thesis (4.16)-(4.19).
+    # Reduced dynamics between switching instants, thesis (4.32)-(4.35).
     A11_new = S_inv @ (A11 - A12 @ A22_inverse @ A21)
     A12_new = np.zeros(A12.shape)
     A21_new = -A22_inverse @ A21 @ A11_new
@@ -336,7 +336,7 @@ def apply_inductance_capactiance_to_state_matrix(
     C2_new = np.zeros(C2.shape)
     D_new = D - C2 @ A22_inverse @ B2
 
-    # State reset at a topology change: x+ = J x- + K u.
+    # State reset at a topology change: x+ = J x- + K u, thesis (4.24) and (4.29).
     # Derived from (a) the new constraint rows A21 x1+ + A22 x2+ + B2 u = 0 and
     # (b) integrating the dynamic rows across the switching instant, which
     # gives M11 x1+ + M12 x2+ = M11 x1- + M12 x2- (charge / flux conservation).
