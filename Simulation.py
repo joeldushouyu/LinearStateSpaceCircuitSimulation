@@ -1,1266 +1,721 @@
+"""Fixed-step state-space simulation of switched linear circuits.
+
+The circuit is turned into one linear state-space model per switch/diode
+combination ("topology").  Each step of length h = 1/iteration_frequency:
+
+1. external switches take their PWM value for the step,
+2. diodes are toggled from the predicted diode current/voltage,
+3. the state is reset into the new topology (x+ = J x + K u; conserves
+   charge and flux, see util.apply_inductance_capactiance_to_state_matrix),
+4. the outputs are evaluated at x+ and the state is advanced:
+   x[k+1] = A_d x+ + B_d u.
+
+All per-topology products are precomputed, so a step is two matrix-vector
+products, the same layout the C++/NPU code reads from the .h5 file:
+
+    C1_DSW                  (3*n_diode, n_x + n_u)  diode decision rows
+    A_B_C_D_nonimp_C_D_imp  (n_x + 2*n_y, n_x + n_u) next state and outputs
+"""
+from __future__ import annotations
+
 import json
-from sympy.matrices.expressions.matexpr import MatrixElement
-from SimulationMessage import (
-    Message,
-    SystemTimeMessage,
-    SwitchMessage,
-    VoltageCurrentMessage,
-    OversamplingMessage
-)
-import copy
 import math
-from Element import ExternalSwitch, Diode, VoltageCurrentSource, Element, Voltmeter, Ammeter
-from FormNetworkMatrix import NetworkMatrix
-import scipy
-from sympy import Matrix
-import sympy as sp
-import sympy.logic as sp_logic
-from util import (print_matrix,is_rise_edge, retrieveSystemMatrix,
-                  get_backward_euler_integartion, get_trapezoid_integration, 
-                  update_system_matrix_to_reflect_dependency,retrieve_Zsw_hat,get_tustin_integration, radau_integration_step,
-                  get_pade_03_integeration, int_to_binary_list,
-                  get_pade_0_2_matrix, state_iteration,get_radau_integration, get_forward_euler_integration, bool_list_to_uint32
-                  )
-from typing import Tuple
-import pandas as pd
+from dataclasses import dataclass
+from functools import total_ordering
+
 import numpy as np
 import numpy.typing as npt
-from functools import total_ordering
-import matplotlib.pyplot as plt
-import matplotlib.ticker as plt_ticker
-from matplotlib.widgets import CheckButtons
-from visualize import on_pick, toggle_visibility
-from matplotlib.widgets import CheckButtons
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
-import csv
-import warnings
-import h5py
-from progress.bar import Bar
+import sympy as sp
+
+from Element import Diode, ExternalSwitch, VoltageCurrentSource, Voltmeter
+from FormNetworkMatrix import NetworkMatrix, system_realization
+from SimulationMessage import (
+    Message,
+    MessageManager,
+    OversamplingMessage,
+    SwitchMessage,
+    SystemTimeMessage,
+    VoltageCurrentMessage,
+)
+from util import (
+    bool_list_to_uint32,
+    discretize,
+    int_to_binary_list,
+    is_rise_edge,
+    retrieveSystemMatrix,
+    update_system_matrix_to_reflect_dependency,
+)
+
+
 @total_ordering
 class SimulationModule:
     def __init__(self):
-        self.cur_system_time  = None
-        self.publish_message = None
-    
+        self.cur_system_time = None
         self.message_level_dependent = 0
-        
+
     def __eq__(self, other):
         return self.message_level_dependent == other.message_level_dependent
-    
+
     def __lt__(self, other):
         return self.message_level_dependent < other.message_level_dependent
 
     def update(self, message):
         pass
-    
+
     def publish(self):
         pass
 
 
 class SystemClockSimulationModule:
-    def __init__(
-        self, systen_clock_frequency: float, system_clock_message: SystemTimeMessage
-    ):
-        super().__init__()
+    def __init__(self, systen_clock_frequency: float, system_clock_message: SystemTimeMessage):
         self.system_clock_frequency = systen_clock_frequency
         self.system_clock_message = system_clock_message
+        self.module_level_depend_map: dict[int, list[SimulationModule]] = {}
 
-    
-        self.module_level_depend_map:dict[int, list[SimulationModule]] = {}
-        
-        
-    def update_list_of_node_module(self, list_of_node_modules:list[SimulationModule]):
- 
-        # sort by their levels
-        list_of_node_modules.sort()
-        for i in range(len(list_of_node_modules)):
-            mod = list_of_node_modules[i]
-            if mod.message_level_dependent not in self.module_level_depend_map.keys():
-                self.module_level_depend_map[mod.message_level_dependent] = [mod]
-            else:
-                self.module_level_depend_map[mod.message_level_dependent].append(mod)
-        
-        
-    def start_simuation(self, end_simulation_time: float):
-        stop_step_size = int(
-            math.ceil(end_simulation_time * self.system_clock_frequency)
-        )
+    def update_list_of_node_module(self, list_of_node_modules: list[SimulationModule]):
+        for mod in sorted(list_of_node_modules):
+            self.module_level_depend_map.setdefault(mod.message_level_dependent, []).append(mod)
 
-        
-        with Bar('Processing', max=stop_step_size) as bar:
-            # now, regular clock
-            for step in range( stop_step_size):
-                
-
-                
-                self.system_clock_message.set_time(step * (1 / self.system_clock_frequency))
-                for level in self.module_level_depend_map.keys():
+    def start_simuation(self, end_simulation_time: float, show_progress: bool = True) -> int:
+        n_steps = int(math.ceil(end_simulation_time * self.system_clock_frequency))
+        bar = None
+        if show_progress:
+            from progress.bar import Bar
+            bar = Bar("Processing", max=n_steps)
+        try:
+            for step in range(n_steps):
+                self.system_clock_message.set_time(step / self.system_clock_frequency)
+                for level, modules in self.module_level_depend_map.items():
                     self.system_clock_message.message_manager.publish_message(level)
-                    #TODO: invoke module calculation
-                    
-                    for mod in self.module_level_depend_map[level]:
+                    for mod in modules:
                         mod.publish()
-                bar.next()
-            return stop_step_size
+                if bar is not None:
+                    bar.next()
+        finally:
+            if bar is not None:
+                bar.finish()
+        return n_steps
 
 
 class VoltageCurrentSimulationModule(SimulationModule):
-    def __init__(
-        self,
-        source: VoltageCurrentSource,
-        voltage_current_source_message: VoltageCurrentMessage,
-    ):
+    def __init__(self, source: VoltageCurrentSource, voltage_current_source_message: VoltageCurrentMessage):
         super().__init__()
         self.source = source
         self.voltage_current_source_message = voltage_current_source_message
-        self.cur_source_value = 0
+        self.cur_source_value = 0.0
         self.message_level_dependent = 1
 
+    def sinewave_at_time_t(self, time_t: float) -> float:
+        """Source value at time_t: amplitude*sin(2*pi*f*t), or a constant when f == 0."""
+        if self.source.frequency > 0:
+            return self.source.amplitude * math.sin(2 * math.pi * self.source.frequency * time_t)
+        return self.source.amplitude
 
-    def sinewave_at_time_t(self, time_t):
-        """
-        Computes the value of a sine wave at a specific time.
-
-        Parameters:
-        - time_t (float): Time in seconds to evaluate the sine wave.
-
-        Returns:
-        - float: Value of the sine wave at the given time.
-        """
-
-        
-        # Angular frequency (omega) in radians per second
-        angular_frequency = 2 * math.pi * self.source.frequency
-
-        # Sine wave value
-        
-        return self.source.amplitude * math.sin(angular_frequency * time_t) if self.source.frequency > 0 else self.source.amplitude
-
-    
     def update(self, message):
-        
-        # only receive SystemTimeMEssage
         assert isinstance(message, SystemTimeMessage)
-        
         self.cur_system_time = message.get_time()
-        
+        self.cur_source_value = self.sinewave_at_time_t(self.cur_system_time)
 
-        self.cur_source_value = self.sinewave_at_time_t(message.get_time())
-        # print(message.get_time(),   self.cur_source_value)
     def publish(self):
-
-        if self.source.is_voltage_source:
-            self.voltage_current_source_message.set_value(
-                self.cur_source_value, self.source.element_voltage_name, 
-                self.cur_system_time
-            )
-        else:
-            self.voltage_current_source_message.set_value(
-                self.cur_source_value, self.source.element_current_name,
-                  self.cur_system_time
-            )
-
+        label = self.source.element_voltage_name if self.source.is_voltage_source else self.source.element_current_name
+        self.voltage_current_source_message.set_value(self.cur_source_value, label, self.cur_system_time)
 
 
 class SwitchSimulationModule(SimulationModule):
-    def __init__(self, switch: ExternalSwitch, switch_message: SwitchMessage, system_clock_frequency:float):
+    def __init__(self, switch: ExternalSwitch, switch_message: SwitchMessage, system_clock_frequency: float):
         super().__init__()
         self.switch: ExternalSwitch = switch
-
-        assert self.switch.duty_cycle <= 1.0
+        assert 0.0 <= self.switch.duty_cycle <= 1.0
         self.cur_switch_status = switch.initial_switch_state
         self.switch_message = switch_message
         self.message_level_dependent = 1
         self.sampling_frequency = system_clock_frequency
-    def pwm_at_time_t(self, time_t, delay=0) -> bool:
-        period = 1 / self.switch.switch_frequency
-        adjusted_time = time_t - delay
 
-        # Numerically stable modulo operation
-        time_in_period = adjusted_time - period * math.floor(adjusted_time / period)
+    def pwm_at_time_t(self, time_t: float, delay: float = 0.0) -> bool:
+        """PWM value used for the step that starts at time_t.
 
-        # Round to the nearest step of time_t if iteration step dt is known
-        dt = 1 / self.sampling_frequency  # Known discrete time step
-        time_in_period = round((time_in_period) / dt, 9) * dt  
-
-        high_duration = self.switch.duty_cycle * period
-
+        The step [t, t+h) is ON when its midpoint lies in the ON part of the
+        period.  When the period is an integer number N of steps and D*N is an
+        integer, exactly D*N of every N steps are ON (otherwise ceil(D*N - 1/2)),
+        the same in every period and independent of floating-point rounding
+        (the previous end-of-step test gave e.g. 53 % instead of 50 % at x30).
+        """
         if self.switch.duty_cycle == 0.0:
-            return False
-        if self.switch.duty_cycle == 1.0:
-            return True
-        val =time_in_period + dt <= high_duration or (time_in_period+dt) >= period 
-        #val = time_in_period < high_duration
-        return val if self.switch.pwm_value_at_each_new_cycle else not val   
+            on = False
+        elif self.switch.duty_cycle == 1.0:
+            on = True
+        else:
+            step = round((time_t - delay) * self.sampling_frequency)       # integer step index
+            steps_per_period = self.sampling_frequency / self.switch.switch_frequency
+            frac = ((step + 0.5) / steps_per_period) % 1.0                  # midpoint, in periods
+            on = frac < self.switch.duty_cycle - 1e-9
+        return on if self.switch.pwm_value_at_each_new_cycle else not on
+
     def update(self, message):
-        # only accept systemtime message
         assert isinstance(message, SystemTimeMessage)
         self.cur_system_time = message.get_time()
-        
+
     def publish(self):
-        
         if self.cur_system_time == 0:
             self.cur_switch_status = self.switch.initial_switch_state
         else:
             self.cur_switch_status = self.pwm_at_time_t(self.cur_system_time, self.switch.time_delay)
-        self.switch_message.set_switch_status(
-            self.cur_switch_status, self.switch.element_voltage_name, self.cur_system_time
-        )
-        
-
-
-
-
+        self.switch_message.set_switch_status(self.cur_switch_status, self.switch.element_voltage_name, self.cur_system_time)
 
 
 class SwitchOversampleModule(SimulationModule):
-    def __init__(self, sample_frequency: float, network_matrix: NetworkMatrix, oversample_message:OversamplingMessage):
+    """Collects the external switch states and forwards them once per simulation step."""
+
+    def __init__(self, sample_frequency: float, network_matrix: NetworkMatrix, oversample_message: OversamplingMessage):
         super().__init__()
         self.message_level_dependent = 2
         self.oversample_message = oversample_message
-        
         self.sample_frequency = sample_frequency
         self.network_matrix = network_matrix
 
-        # dictionary of both current/voltage label of switch to a list[] contain the switch states
-        
-        self.switch_state_dict: dict[str,int] = {}  # switch_voltage_label map to index in array
-        self.switch_states_receive:list[bool | None] = [None] * len(self.network_matrix.external_switch_labels)
-        
+        # switch voltage label -> index into switch_states_receive
+        self.switch_state_dict: dict[str, int] = {}
+        self.switch_states_receive: list[bool | None] = [None] * len(self.network_matrix.external_switch_labels)
         for i in range(len(self.network_matrix.external_switch_labels)):
-            s_lab = self.network_matrix.s_labels[i]
-            s_ele = self.network_matrix.m_column_labels_to_obj_map[s_lab]
-            self.switch_state_dict[ s_ele.element_voltage_name  ] = i
-         
-        self._switch_update_count = 0
+            s_ele = self.network_matrix.m_column_labels_to_obj_map[self.network_matrix.s_labels[i]]
+            self.switch_state_dict[s_ele.element_voltage_name] = i
+
+    def _on_step(self) -> bool:
+        return self.cur_system_time == 0 or is_rise_edge(self.sample_frequency, self.cur_system_time)
 
     def update(self, message: Message):
-    
-        
         if isinstance(message, SystemTimeMessage):
             self.cur_system_time = message.get_time()
         elif isinstance(message, SwitchMessage):
-            can_receive_switch = is_rise_edge(self.sample_frequency, self.cur_system_time) or self.cur_system_time ==0
             assert self.cur_system_time == message.system_time
-            if can_receive_switch:
-                index = self.switch_state_dict[message.switch_voltage_label]
-                if self.cur_system_time  ==  0:
-                    # initialize stage
-                    self.switch_states_receive[index] = message.is_switch_on()
-                else:
-                    # normal stage
-                    self.switch_states_receive[index] = message.is_switch_on()
+            if self._on_step():
+                self.switch_states_receive[self.switch_state_dict[message.switch_voltage_label]] = message.is_switch_on()
 
-    def publish(self, ):
-        
-        can_publish = self.cur_system_time ==0 or is_rise_edge(self.sample_frequency, self.cur_system_time)
-        
-
-        if can_publish:
+    def publish(self):
+        if self._on_step():
             self.oversample_message.notify_result(self.switch_state_dict, self.switch_states_receive.copy(), self.cur_system_time)
 
-        
+
+@dataclass
+class TopologyMatrices:
+    """Everything precomputed for one switch/diode state.
+
+    Only C1_DSW and A_B_C_D_nonimp_C_D_imp are needed to step the simulation
+    (and are all that is stored in / loaded from the .h5 file); the rest is
+    kept for inspection and tests when the topology was built in this run.
+    """
+    C1_DSW: npt.NDArray
+    A_B_C_D_nonimp_C_D_imp: npt.NDArray
+    J: npt.NDArray | None = None              # state reset x+ = J x + K u
+    K: npt.NDArray | None = None
+    A: npt.NDArray | None = None              # reduced continuous dynamics x' = A x + B u
+    B: npt.NDArray | None = None
+    A_d: npt.NDArray | None = None            # discretised A, B
+    B_d: npt.NDArray | None = None
+    C: npt.NDArray | None = None              # y = C x + D u (derivative part included)
+    D: npt.NDArray | None = None
+    independent_state_labels: list[str] | None = None
+    dependent_state_labels: list[str] | None = None
+    diode_y_index: dict[int, int] | None = None
 
 
 class StateSpaceSimulationModule(SimulationModule):
-    def __init__(self, network_matrix: NetworkMatrix, iteration_frequency: float):
+    def __init__(self, network_matrix: NetworkMatrix, iteration_frequency: float, integration_method: str = "zoh"):
+        """
+        integration_method: see util.INTEGRATION_METHODS. "zoh" (exact zero-order
+        hold, the default) is exact for piecewise-constant inputs and inherits
+        the circuit's stability; "pade03" reproduces the thesis' choice.
+        """
         super().__init__()
         self.network_matrix = network_matrix
-
         self.iteration_frequency = iteration_frequency
+        self.integration_method = integration_method
         self.message_level_dependent = 3
-        
-        
-        self.u_label_map = {u_lab: i for i, u_lab in enumerate(self.network_matrix.u_labels)}
-        self.u_size = len(self.network_matrix.u_labels)
-        self.u = np.ndarray( ( 1, self.u_size ), dtype=np.float32 )
 
-        # element label resemble in the order of s_label in self.network_matrix
-        self.switch_label_index_map:dict[str, int] = {}
-        self.switch_index_label_map:dict[int, (str,str)] ={}
-        # self.switch_mask:npt.NDArray[np.bool_] =  None
-        self.diode_index:list[int] = []
-        self.external_switch_index:list[int] = []
-        self.switch_state:list[bool] = None
-        self.switch_triggered:list[bool] = None
-        
-        
-        # the iteration process
-        self.number_of_state_variable: int = len(self.network_matrix.x_labels)
-        self.__x_cur_ind = np.ndarray((self.number_of_state_variable,1), dtype=np.float32, )
-        self.__x_cur_ind[:,:] = 0
-        
-        self.x_with_dep = np.ndarray((self.number_of_state_variable,1), dtype=np.float32, )
-        self.x_with_dep[:,:] = 0
+        n_x = len(self.network_matrix.x_labels)
+        n_u = len(self.network_matrix.u_labels)
+        n_y = self.network_matrix.y_label_size
+        self.u_label_map = {lab: i for i, lab in enumerate(self.network_matrix.u_labels)}
+        self.u = np.zeros((n_u, 1))
+        self.x = np.zeros((n_x, 1))          # state at the start of the current step
+        self.y_cur = np.zeros((n_y, 1))
 
-        self.y_cur = np.ndarray(  (self.network_matrix.u_label_size, 1), dtype=np.float32)
-        self.y_cur[:, 0] = 0
+        # switch/diode bookkeeping, indexed like network_matrix.s_labels
+        self.switch_label_index_map: dict[str, int] = {}
+        self.switch_index_label_map: dict[int, tuple[str, str]] = {}   # idx -> (voltage label, current label)
+        self.diode_index: list[int] = []
+        self.external_switch_index: list[int] = []
+        self.switch_state: list[bool | None] = []
+        self.switch_triggered: list[bool] = []
 
+        self.M_cache: dict[str, TopologyMatrices] = {}
+        self.cur: TopologyMatrices | None = None
+        self.cache_file: str | None = None
 
-        # from the paper by antonio
-        # y= C1*X_hat + C*x + D*u
-        # but here, we did some analysis and simplfiy out the stuff 
-        # If see update_system_matrix_to_reflect_dependency()
-        # C1 -> C_impulse and D_impulse
-        # C -> C_nonimpulse
-        # D-> D_nonimpulse
-        self.Q:npt.NDArray = None
-        self.C: npt.NDArray =None
-        self.C1:npt.NDArray = None
-        self.D :npt.NDArray = None
-        self.M0 :npt.NDArray = None
-        self.A :npt.NDArray = None
-        self.B :npt.NDArray = None
-        self.M_pivots: Tuple=None
-        
-        self.diode_index_y_index_mapping: dict[int, int] = {}
-        self.C_impulse:npt.NDArray = None
-        self.C_non_impulse:npt.NDArray= None
-        self.D_impulse:npt.NDArray = None
-        self.D_non_impulse:npt.NDArray = None
-        self.A_dependent:npt.NDArray = None
-        self.B_dependent:npt.NDArray =  None
+        # recorded results
+        self.time_t: list[float] = []
+        self.y_output: list[list[float]] = []
+        self.x_output: list[list[float]] = []       # state after the reset (x+) at each step
+        self.u_record: dict[str, list[float]] = {}
+        self.switch_record: dict[str, list[bool]] = {}
+        self.switch_diode_status_record: dict[str, list[int]] = {}
 
-        #states related to switch changes
-        self.C1_diode_sw:npt.NDArray = None
-        self.C_diode_sw:npt.NDArray = None
-        self.D_diode_sw: npt.NDArray = None
-        self.C_mult_A : npt.NDArray = None  # x_hat 
-        self.C_mult_B :npt.NDArray = None
-        
-        # The pre-comuated matrix used for switch changes
-        self.C_diode_impulse_sw: npt.NDArray = None
-        self.C_diode_natural_sw: npt.NDArray = None
-        self.D_diode_natural_sw: npt.NDArray = None
-        self.C_diode_explicit_der_mult_delta_t_sw: npt.NDArray = None
-        self.D_diode_explicit_der_mult_delta_t_sw: npt.NDArray = None
-
-    
-        self.x_next_with_dep_A: npt.NDArray = None
-        self.X_next_with_dep_B: npt.NDArray = None
-        
-        self.independent_state_labels:list[str] = []
-        self.dependent_state_labels:list[str] = []
-        self.y_dep_labels:list[str] = []
-        self.forced_switch_mapping:dict[Element, list[Element]] = {}
-        
-        self.M_cache :dict[str, Matrix] = {}
-        
-        # matrix for faster computation only
-        self.C1_DSW: npt.NDArray = None
-        self.A_B_C_D_nonimp_C_D_imp :npt.NDArray = None
-        
-        # ouput and debug record
-        self.time_t:list[float] = []
-        self.y_output:list[list[float]] = []
-        self.x_output:list[list[float]] = []
-        
-        self.switch_state_output:list[list[int]] = []
-        self.switch_triggered_output:list[list[int]] = []
-        
-
-        self.solver_zero_input_res:npt.NDArray = None
-        self.solver_zero_state_res:npt.NDArray = None
-
-        self.switch_last_output = np.zeros(self.network_matrix.s_labels_size)
-        self.use_impulse_in_y_output = False
-        
-        self.u_record :  dict[str:list[float]] = {}
-        self.switch_record :dict[str:list[bool]] = {}
-        self.switch_diode_status_record:dict[str:list[int]] = {}
-        
-        self.cache_file:str|None = None
-        self.numberical_integrate_method:int = 0
         self.initialize_data()
-    
-    def generate_M_cache_key(self,key_list:list[bool|int], value_type="" )->str:
-        
-        if value_type == "": # assume is bool type in list
-            return ''.join(['T' if state else 'F' for state in key_list])
-        else:
-            return ''.join(['T' if state==1 else 'F' for state in key_list])
+
+    # ------------------------------------------------------------------ sizes
     def diode_number(self):
         return len(self.diode_index)
+
     def state_number(self):
         return self.network_matrix.x_label_size
+
     def output_number(self):
         return self.network_matrix.y_label_size
+
     def input_number(self):
         return self.network_matrix.u_label_size
-    
-    def force_triggered_events(self )->dict[ExternalSwitch, list[Diode]]:
-        # see if network inconsistent could cause by switch events
-        inconsistent_row_len = len(self.y_dep_labels)
-        if inconsistent_row_len == 0:
-            return {}
-        
-        start_row = self.network_matrix.M.rows -inconsistent_row_len
-        
-        forced_switch_diode_mapping= {}  # each swithc can map to 1 or more diode
-                                        # but not switch map to other switch
-        
-        for row in range(start_row, self.network_matrix.M.rows):
-            row_in_m = self.network_matrix.M[row, :]
-            diode_list= []
-            switch_list = []
-            for i in range( len(row_in_m)):
-                if row_in_m[i] != 0:
-                    lab = self.network_matrix.m_column_labels[i]
-                    ele = self.network_matrix.m_column_labels_to_obj_map[lab]
-                    if isinstance(ele, Diode):
-                        diode_list.append(ele)
-                    elif isinstance(ele, ExternalSwitch):
-                        switch_list.append(ele)
-            
-            if len(switch_list) >0 and len(diode_list) > 0:
-                assert len(switch_list) == 1
-                forced_switch_diode_mapping[switch_list[0]] = diode_list
-        
-        return forced_switch_diode_mapping
 
-    def swap_difference(self, bool_states:list[bool])->list[str]:
-        # given list of T/F states for switch/diode in self.network_matrix.s_labels
-        # update curent switch and network matrix to given states in 'bool_states'
+    # -------------------------------------------------------------- topology
+    @staticmethod
+    def generate_M_cache_key(key_list: list[bool | int]) -> str:
+        return "".join("T" if state else "F" for state in key_list)
+
+    def initialize_data(self):
+        s_size = len(self.network_matrix.s_labels)
+        self.switch_state = [False] * s_size
+        self.switch_triggered = [False] * s_size
+        for i, s_lab in enumerate(self.network_matrix.s_labels):
+            ele = self.network_matrix.m_column_labels_to_obj_map[s_lab]
+            self.switch_label_index_map[ele.element_current_name] = i
+            self.switch_label_index_map[ele.element_voltage_name] = i
+            self.switch_index_label_map[i] = (ele.element_voltage_name, ele.element_current_name)
+            if isinstance(ele, Diode):
+                self.switch_state[i] = ele.initial_switch_state
+                self.diode_index.append(i)
+            else:
+                assert isinstance(ele, ExternalSwitch)
+                self.switch_state[i] = None      # set by the first switch message at t = 0
+                self.external_switch_index.append(i)
+        self.swap_col_and_update([])
+
+    def swap_difference(self, bool_states: list[bool]):
+        """Move the network to the given switch/diode states."""
         list_to_swap = []
-        for idx, cur_switch_state in enumerate(self.switch_state):
-            if cur_switch_state != bool_states[idx]:
+        for idx, cur_state in enumerate(self.switch_state):
+            if cur_state != bool_states[idx]:
                 self.switch_state[idx] = bool_states[idx]
-                list_to_swap.append(  self.switch_index_label_map[idx][0])
-
+                list_to_swap.append(self.switch_index_label_map[idx][0])
         self.swap_col_and_update(list_to_swap)
-        # sanity check after swapping
         for idx, state in enumerate(self.switch_state):
             assert bool_states[idx] == state
+            expected = self.switch_index_label_map[idx][1 if state else 0]
+            assert expected == self.network_matrix.s_labels[idx]
 
-            if state:
-                assert self.switch_index_label_map[idx][1] == self.network_matrix.s_labels[idx]
-            else:
-                assert self.switch_index_label_map[idx][0] == self.network_matrix.s_labels[idx]
-                
     def iterative_all_possible_switch_scenarion(self):
+        """Precompute every topology (or load them from cache_file)."""
         current_switch_states = self.switch_state.copy()
-        total_switch_case = 2**(self.network_matrix.s_labels_size)
-        
         if self.cache_file is None:
-            for case in range(total_switch_case):
+            for case in range(2 ** self.network_matrix.s_labels_size):
                 bool_states, _ = int_to_binary_list(case, self.network_matrix.s_labels_size)
-                # now, go ahead and    
                 self.swap_difference(bool_states)
-                
-                if(case % 500 == 0):
-                    print(case)
-            # now, swap back to initial states 
         else:
             self._load_M_cache_from_file(self.cache_file)
         self.swap_difference(current_switch_states)
-        
-        assert [ x== y for x,y in zip(current_switch_states, self.switch_state)]
-    
-    def _load_M_cache_from_file(self, file_path: str):
-        """
-        Load precomputed switch-case matrices from an HDF5 cache file into self.M_cache,
-        converting binary-string keys into T/F streams (e.g., '10101' -> 'TFTFT').
 
-        Parameters:
-        - file_path (str): Path to an HDF5 file created by save_iterative_matrix_to_file().
+    def swap_col_and_update(self, label_to_Swap: list[str], assert_no_cache=False):
+        for lab in label_to_Swap:
+            self.network_matrix.swap_M_matrix_columns(lab)
+        key = "" if None in self.switch_state else self.generate_M_cache_key(self.switch_state)
+        if key not in self.M_cache:
+            assert not assert_no_cache, f"topology {key} was not precomputed"
+            self.M_cache[key] = self._build_topology()
+        self.cur = self.M_cache[key]
+
+    def _num(self, m) -> npt.NDArray:
+        """sympy (possibly symbolic) -> float64 ndarray."""
+        if isinstance(m, np.ndarray):
+            return m.astype(np.float64)
+        return sp.matrix2numpy(sp.Matrix(m).subs(self.network_matrix.symbolic_to_value_map), dtype=np.float64)
+
+    def _build_topology(self) -> TopologyMatrices:
+        net = self.network_matrix
+        net.rref_update()
+        Q, C1, C, D, M0, A, B, y_dep_labels, M_offset_info = retrieveSystemMatrix(
+            M=net.M, m_pivots=net.M_pivots, m_labels=net.m_column_labels,
+            s_labels_size=net.s_labels_size, y_labels_size=net.y_label_size,
+            x_hat_labels_size=net.x_hat_label_size, x_labels_size=net.x_label_size,
+            y_zero_labels_size=net.y_zero_label_size, s_zero_labels_size=net.s_zero_label_size,
+            capacitor_size=net.capacitor_size, inductor_size=net.inductor_size,
+            voltage_source_size=net.voltage_source_size, current_source_size=net.current_source_Size,
+            redundant_offset=net.redundant_size,
+        )
+        (_, A_red, B_red, C_full, D_full, J, K, C_imp, C_nonimp, D_imp, D_nonimp,
+         ind_labels, dep_labels, C1_final) = update_system_matrix_to_reflect_dependency(
+            M0=M0.copy(), Q=Q.copy(), C1=C1.copy(), A=A.copy(), B=B.copy(), C=C.copy(), D=D.copy(),
+            m_pivots=net.M_pivots, u_labels=net.u_labels, y_labels=net.y_labels,
+            y_dependent_labels=y_dep_labels, x_hat_labels=net.x_hat_labels,
+            x_hat_col_offset_in_m_pivots=M_offset_info["x_hat_col_offset"],
+            x_hat_label_to_obj_map=net.m_column_labels_to_obj_map,
+            symbol_to_value_map=net.symbolic_to_value_map,
+            element_name_to_obj_map=net.element_name_obj_map,
+        )
+        A_red, B_red = self._num(A_red), self._num(B_red)
+        C_full, D_full = self._num(C_full), self._num(D_full)
+        C_imp, D_imp, C_nonimp, D_nonimp = map(self._num, (C_imp, D_imp, C_nonimp, D_nonimp))
+        C1_final = self._num(C1_final)
+        J, K = self._num(J), self._num(K)
+
+        h = 1.0 / self.iteration_frequency
+        A_d, B_d = discretize(A_red, B_red, h, self.integration_method)
+        diode_y_index = self.diode_interest_index_in_y_labels()
+
+        return TopologyMatrices(
+            C1_DSW=self._form_C1_DSW(diode_y_index, C1_final, C_full, D_full, A_red, B_red, J, K, h),
+            A_B_C_D_nonimp_C_D_imp=self._form_ABCD(A_d, B_d, C_nonimp, D_nonimp, C_imp, D_imp, J, K),
+            J=J, K=K, A=A_red, B=B_red, A_d=A_d, B_d=B_d, C=C_full, D=D_full,
+            independent_state_labels=list(ind_labels), dependent_state_labels=list(dep_labels),
+            diode_y_index=diode_y_index,
+        )
+
+    def diode_interest_index_in_y_labels(self) -> dict[int, int]:
+        """For each diode: the y row of its ammeter when ON, of its voltmeter when OFF."""
+        net = self.network_matrix
+        out: dict[int, int] = {}
+        for k, i in enumerate(self.diode_index):
+            on = self.switch_state[i]
+            ele: Diode = net.m_column_labels_to_obj_map[self.switch_index_label_map[i][1 if on else 0]]
+            assert isinstance(ele, Diode)
+            if on:
+                meter = net.element_name_obj_map[ele.diode_ammeter_name]
+                out[k] = net.y_labels.index(meter.element_current_name)
+            else:
+                meter = net.element_name_obj_map[ele.diode_voltmeter_name]
+                out[k] = net.y_labels.index(meter.element_voltage_name)
+        return out
+
+    def _form_C1_DSW(self, diode_y_index, C1_final, C_full, D_full, A_red, B_red, J, K, h) -> npt.NDArray:
+        """Diode decision rows, applied to [x; u] (x = state before the reset).
+
+        rows 0..d-1   : area of the impulse in the diode quantity caused by the
+                        reset, C1 (x+ - x) = C1 (J - I) x + C1 K u
+        rows d..2d-1  : diode quantity at x+,             C x+ + D u
+        rows 2d..3d-1 : forward-Euler prediction one step ahead,
+                        (C + h C A) x+ + (D + h C B) u
         """
+        d, n_x, n_u = self.diode_number(), self.state_number(), self.input_number()
+        rows = [diode_y_index[k] for k in range(d)]
+        C1_sw, C_sw, D_sw = C1_final[rows, :], C_full[rows, :], D_full[rows, :]
+        Cz = C_sw + h * C_sw @ A_red
+        Dz = D_sw + h * C_sw @ B_red
+        out = np.zeros((3 * d, n_x + n_u))
+        # The impulse rows decide diodes by sign, and many of their entries are
+        # exactly zero in exact arithmetic (J = I on the states the reset does
+        # not touch).  Round-off there (~1e-16 relative) would make the sign
+        # random and float32 (NPU) and float64 runs pick different topologies,
+        # so entries below 1e-9 of their own magnitude bound are set to 0.
+        imp_x = C1_sw @ (J - np.eye(n_x))
+        imp_u = C1_sw @ K
+        bound_x = np.abs(C1_sw) @ (np.abs(J) + np.eye(n_x))
+        bound_u = np.abs(C1_sw) @ np.abs(K)
+        imp_x[np.abs(imp_x) <= 1e-9 * bound_x] = 0.0
+        imp_u[np.abs(imp_u) <= 1e-9 * bound_u] = 0.0
+        out[0:d, :n_x] = imp_x
+        out[0:d, n_x:] = imp_u
+        out[d:2 * d, :n_x] = C_sw @ J
+        out[d:2 * d, n_x:] = C_sw @ K + D_sw
+        out[2 * d:, :n_x] = Cz @ J
+        out[2 * d:, n_x:] = Cz @ K + Dz
+        return out
+
+    def _form_ABCD(self, A_d, B_d, C_nonimp, D_nonimp, C_imp, D_imp, J, K) -> npt.NDArray:
+        """Rows applied to [x; u] (x = state before the reset):
+
+            x[k+1]           = A_d (J x + K u) + B_d u
+            y (no C1 term)   = C_n (J x + K u) + D_n u
+            y (C1 x' term)   = C_i (J x + K u) + D_i u
+
+        The two output blocks are kept separate for the C++/NPU code; their sum
+        is the output.  (The "impulse" block is the finite term C1 E x', not an
+        impulse.)
+        """
+        n_x, n_y, n_u = self.state_number(), self.output_number(), self.input_number()
+        out = np.zeros((n_x + 2 * n_y, n_x + n_u))
+        out[:n_x, :n_x] = A_d @ J
+        out[:n_x, n_x:] = A_d @ K + B_d
+        out[n_x:n_x + n_y, :n_x] = C_nonimp @ J
+        out[n_x:n_x + n_y, n_x:] = C_nonimp @ K + D_nonimp
+        out[n_x + n_y:, :n_x] = C_imp @ J
+        out[n_x + n_y:, n_x:] = C_imp @ K + D_imp
+        return out
+
+    # ------------------------------------------------------------- h5 cache
+    def _load_M_cache_from_file(self, file_path: str):
+        """Load precomputed topologies written by save_iterative_matrix_to_file()."""
         import h5py
-        import numpy as np
-        with h5py.File(file_path, 'r') as f:
+        with h5py.File(file_path, "r") as f:
             for raw_key in f.keys():
-                # Skip metadata and other non-case groups
-                if raw_key in ('metadata', 'json_data', 'input_data', 'state', 'switches'):
+                if raw_key in ("metadata", "json_data", "input_data", "state", "switches"):
                     continue
                 grp = f[raw_key]
-                # Convert binary-string key to T/F stream
-                tf_key = ''.join('T' if bit == '1' else 'F' for bit in raw_key)
-                # Read the two saved matrices and cast to float32
-                c1 = np.array(grp['C1_DSW'][()], dtype=np.float32)
-                ab = np.array(grp['A_B_C_D_nonimp_C_D_imp'][()], dtype=np.float32)
-                # Store in cache under the T/F-key
-                self.M_cache[tf_key] = [c1, ab]
+                tf_key = "".join("T" if bit == "1" else "F" for bit in raw_key)
+                self.M_cache[tf_key] = TopologyMatrices(
+                    C1_DSW=np.array(grp["C1_DSW"][()], dtype=np.float64),
+                    A_B_C_D_nonimp_C_D_imp=np.array(grp["A_B_C_D_nonimp_C_D_imp"][()], dtype=np.float64),
+                )
 
-                
-    def save_iterative_matrix_to_file(self, file_path, end_simulation_time:float, iteration_step_number:int):
+    def save_iterative_matrix_to_file(self, file_path, end_simulation_time: float, iteration_step_number: int):
+        """Write all topologies plus the recorded inputs/switch states for the C++/NPU code.
+
+        Matrices are stored as float32 (what the C++/NPU code expects); the
+        layout is unchanged from the original code.
+        """
         if not file_path:
             return
-        
-        
+        import h5py
         current_switch_states = self.switch_state.copy()
-        # first save some metadata
-        # metadat are 
-        # 1. what each y symbols represents
-        # 2. The switch/diode order
-
-        total_switch_case = 2**(self.network_matrix.s_labels_size)
-        
+        net = self.network_matrix
         general_info = {
-            "y_size" : self.network_matrix.y_label_size,
-            "u_size" : self.network_matrix.u_label_size,
-            "state_size" : self.network_matrix.x_label_size,
+            "y_size": net.y_label_size,
+            "u_size": net.u_label_size,
+            "state_size": net.x_label_size,
             "iteration_frequency": self.iteration_frequency,
             "diode_size": len(self.diode_index),
             "switch_size": len(self.external_switch_index),
-            "end_time":  end_simulation_time,
-            "iteration_step_number": iteration_step_number
+            "end_time": end_simulation_time,
+            "iteration_step_number": iteration_step_number,
         }
         with h5py.File(file_path, "w") as f:
-            # Create a variable-length dataset for y_labels (e.g., strings)
-            dt = h5py.special_dtype(vlen=str)  # Use vlen=int for integers
-            y_labels_ds = f.create_dataset("metadata/y_labels", (len(self.network_matrix.y_labels),), dtype=dt)
-            y_labels_ds[:] = [lst for lst in self.network_matrix.y_labels]  # Assign lists
-
-            # Repeat for s_labels
-            s_labels_ds = f.create_dataset("metadata/s_labels", (len(self.network_matrix.s_labels),), dtype=dt)
-            snames = [  self.network_matrix.m_column_labels_to_obj_map[ lst].name for lst in self.network_matrix.s_labels ]
-            s_labels_ds[:] = snames
-            
-            dt = h5py.string_dtype(encoding="utf-8")
-            f.create_dataset("json_data/general_info", data=json.dumps(general_info), dtype=dt)
-            # now saving each cases
-            for case in range(total_switch_case):
-                bool_states, _ = int_to_binary_list(case, self.network_matrix.s_labels_size)
-                
-                bool_states_str = ''.join(str(int(x)) for x in bool_states)
-                self.switch_state = bool_states
-                self.swap_col_and_update([], False, True)
-                f.create_dataset( f"{bool_states_str}/C1_DSW", data=self.C1_DSW)
-                f.create_dataset( f"{bool_states_str}/A_B_C_D_nonimp_C_D_imp", data=self.A_B_C_D_nonimp_C_D_imp)
-                
-                # f.create_dataset( f"{bool_states_str}/C_diode_impulse_sw", data=self.C_diode_impulse_sw,)
-                # f.create_dataset( f"{bool_states_str}/C_diode_natural_sw", data=self.C_diode_natural_sw)
-                # f.create_dataset( f"{bool_states_str}/D_diode_natural_sw", data=self.D_diode_natural_sw)
-                # f.create_dataset( f"{bool_states_str}/C_diode_explicit_der_mult_delta_t_sw", data=self.C_diode_explicit_der_mult_delta_t_sw)
-                # f.create_dataset( f"{bool_states_str}/D_diode_explicit_der_mult_delta_t_sw", data=self.D_diode_explicit_der_mult_delta_t_sw)
-                # f.create_dataset( f"{bool_states_str}/x_next_with_dep_A", data=self.x_next_with_dep_A)
-                # f.create_dataset( f"{bool_states_str}/X_next_with_dep_B", data=self.X_next_with_dep_B)
-                # f.create_dataset( f"{bool_states_str}/C_impulse", data=self.C_impulse)
-                # f.create_dataset( f"{bool_states_str}/C_non_impulse", data=self.C_non_impulse)
-                # f.create_dataset( f"{bool_states_str}/D_impulse", data=self.D_impulse)
-                # f.create_dataset( f"{bool_states_str}/D_non_impulse", data=self.D_non_impulse)
-            
-            
-            # Save each key-value pair into a new group, e.g., "custom_data"
-            custom_group = f.create_group("input_data")
-            for k, v in self.u_record .items():
-                custom_group.create_dataset(k, data=v)
-            custom_group2 = f.create_group("state")
+            vlen = h5py.special_dtype(vlen=str)
+            ds = f.create_dataset("metadata/y_labels", (len(net.y_labels),), dtype=vlen)
+            ds[:] = list(net.y_labels)
+            ds = f.create_dataset("metadata/s_labels", (len(net.s_labels),), dtype=vlen)
+            ds[:] = [net.m_column_labels_to_obj_map[lab].name for lab in net.s_labels]
+            f.create_dataset("json_data/general_info", data=json.dumps(general_info),
+                             dtype=h5py.string_dtype(encoding="utf-8"))
+            for case in range(2 ** net.s_labels_size):
+                bool_states, _ = int_to_binary_list(case, net.s_labels_size)
+                topo = self.M_cache[self.generate_M_cache_key(bool_states)]
+                name = "".join(str(int(x)) for x in bool_states)
+                f.create_dataset(f"{name}/C1_DSW", data=topo.C1_DSW.astype(np.float32))
+                f.create_dataset(f"{name}/A_B_C_D_nonimp_C_D_imp", data=topo.A_B_C_D_nonimp_C_D_imp.astype(np.float32))
+            grp = f.create_group("input_data")
+            for k, v in self.u_record.items():
+                grp.create_dataset(k, data=np.asarray(v, dtype=np.float32))
+            grp = f.create_group("state")
             for k, v in self.switch_diode_status_record.items():
-                custom_group2.create_dataset(name=k, data=v)
-            
-            custom_group3 = f.create_group("switches")
+                grp.create_dataset(name=k, data=v)
+            grp = f.create_group("switches")
             for k, v in self.switch_record.items():
-                obj = self.network_matrix.m_column_labels_to_obj_map[k]
-                custom_group3.create_dataset(name=obj.name, data=v)
-                
-        # restore to orignal state
+                grp.create_dataset(name=net.m_column_labels_to_obj_map[k].name, data=v)
         self.switch_state = current_switch_states
 
-    def diode_interest_index_in_y_labels(
-        self
-    ):
-        # recall for diode soft-switch(when not affect by the impulse), 
-        # from Antonio Massarini(An efficient algorithm for xxx)
-        # when diode is on, we look at the current, when off, look at the voltage
-        # if diode's current <0(when on) or diode voltage >0(off), a soft switch happen
-        
-        
-        
-        # however, for our y_labels, we have a list of y_output, we need to know the index of diode's voltage or current
-        
-        diode_index_to_y_label_index:dict[int, int] = {}
-        
-        for diode_ind,  diode_i in enumerate(self.diode_index):
-            
-            if self.switch_state[diode_i]:  # look at current  
-                sw_ele:Diode = self.network_matrix.m_column_labels_to_obj_map[   self.switch_index_label_map[diode_i][1]  ]
-                
-            else:
-                sw_ele:Diode = self.network_matrix.m_column_labels_to_obj_map[   self.switch_index_label_map[diode_i][0]  ]
-             
-            assert isinstance(sw_ele, Diode)
-            if(self.switch_state[diode_i]):
-                assert sw_ele.element_current_name == self.switch_index_label_map[diode_i][1] 
-                diode_ammeter = self.network_matrix.element_name_obj_map[sw_ele.diode_ammeter_name]
-                y_index = self.network_matrix.y_labels.index(diode_ammeter.element_current_name)
-            else:
-                assert sw_ele.element_voltage_name == self.switch_index_label_map[diode_i][0] 
-                diode_voltmeter = self.network_matrix.element_name_obj_map[sw_ele.diode_voltmeter_name]
-                y_index = self.network_matrix.y_labels.index(diode_voltmeter.element_voltage_name)
+    # ------------------------------------------------------------- messages
+    def _on_step(self) -> bool:
+        return self.cur_system_time == 0 or is_rise_edge(self.iteration_frequency, self.cur_system_time)
 
-            diode_index_to_y_label_index[diode_ind ] = y_index
-        return diode_index_to_y_label_index    
-    
-    def get_Y_hat_A_B(self,A: Matrix, B: Matrix, C: Matrix):
-        
-        # from the 2021 paper by DSPACE
-        # want to predict the voltage/current of diode in next step to reduce numerical oscillation scenario
-        
-        # recall Y = C_final *x+ D_final*u
-        # Y_hat = C_final *X_hat + D_final * u_hat  # using linear approximation
-        # If assume u_hat to be 0 for a very small iteration interval
-        #Y_hat = C_final * X_hat = C_Final *(A*X + B*u)        
-        Y_hat_A = C @A
-        Y_hat_B = C @ B
-        return Y_hat_A, Y_hat_B
-        
-    def get_diode_softswitch_interest_matrix(self, diode_ind_to_y_ind:dict[int, int],
-                                            C1: Matrix, 
-                                            A:Matrix, B: Matrix, C: Matrix, D: Matrix
-                                            
-                                             ):
-
-        
-        Y_hat_A, Y_hat_B = self.get_Y_hat_A_B(A, B,C)
-        
-        C1_diode_sw = sp.zeros( len(diode_ind_to_y_ind), self.network_matrix.x_hat_label_size )
-        C_diode_sw = sp.zeros(len(diode_ind_to_y_ind), self.network_matrix.x_hat_label_size )
-        D_diode_sw= sp.zeros(len(diode_ind_to_y_ind), self.network_matrix.u_label_size)
-        
-
-
-        
-        Y_hat_A_sw = sp.zeros(len(diode_ind_to_y_ind),  self.network_matrix.x_hat_label_size)
-        Y_hat_B_sw = sp.zeros(len(diode_ind_to_y_ind), self.network_matrix.u_label_size)
-        
-        for diode_idx, y_lab_idx in diode_ind_to_y_ind.items():
-            C1_diode_sw[diode_idx, :] = C1[y_lab_idx, :]
-            C_diode_sw[diode_idx,:] = C[y_lab_idx, :]
-            D_diode_sw[diode_idx, :] = D[y_lab_idx, :]
-
-            
-            Y_hat_A_sw[diode_idx, :] = Y_hat_A[y_lab_idx, :]   
-            Y_hat_B_sw[diode_idx, :] = Y_hat_B[y_lab_idx, :]
-        
-        
-        return sp.matrix2numpy(C1_diode_sw, dtype=np.float32), \
-            sp.matrix2numpy(C_diode_sw, dtype=np.float32), sp.matrix2numpy(D_diode_sw, dtype=np.float32),\
-                        sp.matrix2numpy(Y_hat_A_sw,dtype=np.float32), sp.matrix2numpy(Y_hat_B_sw,dtype=np.float32)   
-        
-        
-    def swap_col_and_update(self, label_to_Swap:list[str], assert_no_cache=False, assert_cache=False):
-        if len(label_to_Swap) >0:
-            for lab in label_to_Swap:
-                self.network_matrix.swap_M_matrix_columns(lab)
-        # do a cache
-        
-
-        if None in self.switch_state:
-            # means from the init srage
-            key = ""
-        else:
-            key =self.generate_M_cache_key(self.switch_state)    #= ",".join(self.switch_state)
-        if key not in self.M_cache.keys():
-            assert not assert_no_cache
-            self.network_matrix.rref_update()
-            self.Q, self.C1, self.C, self.D, self.M0, self.A, self.B, self.y_dep_labels,M_offset_info = retrieveSystemMatrix(
-                M=self.network_matrix.M,
-                m_pivots=self.network_matrix.M_pivots,
-                m_labels=self.network_matrix.m_column_labels,
-                s_labels_size=self.network_matrix.s_labels_size,
-                y_labels_size=self.network_matrix.y_label_size,
-                x_hat_labels_size=self.network_matrix.x_hat_label_size,
-                x_labels_size=self.network_matrix.x_label_size,
-                y_zero_labels_size=self.network_matrix.y_zero_label_size,
-                s_zero_labels_size=self.network_matrix.s_zero_label_size,
-                capacitor_size=self.network_matrix.capacitor_size,
-                inductor_size=self.network_matrix.inductor_size,
-                voltage_source_size=self.network_matrix.voltage_source_size,
-                current_source_size=self.network_matrix.current_source_Size,
-                redundant_offset=self.network_matrix.redundant_size
-            )
-            
-            # self.forced_switch_mapping = self.force_triggered_events()
-            
-            
-            # filter out inconsistent labels from y _labels
-            M0_final, A_final, B_final, C_final, D_final, A_dependent_final, B_dependent_final, \
-                self.C_impulse, self.C_non_impulse, self.D_impulse, self.D_non_impulse, \
-                self.independent_state_labels, self.dependent_state_labels, C1_final= update_system_matrix_to_reflect_dependency(
-                M0=self.M0.copy(),
-                Q =self.Q.copy(),
-                C1 = self.C1.copy(),
-                A=self.A.copy(), B=self.B.copy(), C=self.C.copy(), D=self.D.copy(),
-                m_pivots=self.network_matrix.M_pivots,
-                u_labels=self.network_matrix.u_labels,
-                y_labels= self.network_matrix.y_labels,
-                y_dependent_labels=self.y_dep_labels,
-                x_hat_labels=self.network_matrix.x_hat_labels,
-                x_hat_col_offset_in_m_pivots=M_offset_info["x_hat_col_offset"],
-                x_hat_label_to_obj_map=self.network_matrix.m_column_labels_to_obj_map,
-                symbol_to_value_map=self.network_matrix.symbolic_to_value_map,
-                element_name_to_obj_map=self.network_matrix.element_name_obj_map
-            )
-                
-            self.C1 = C1_final[:, :]
-            self.M0= M0_final[:,:]
-            self.A = A_final[:,:]
-            self.B = B_final[:,:]
-            self.C = C_final[:,:] # both natural and impulse outpt
-            self.D = D_final[:,:]
-            self.A_dependent = A_dependent_final[:,:]
-            self.B_dependent = B_dependent_final[:,:]
-
-
-            
-            
-            # diode_column_label = [] # if diode is on, give I_D, if diode is off, give V_D
-            
-            # for diode_i in self.diode_index:
-                
-            #     if self.switch_state[diode_i]:
-            #         diode_column_label.append(self.switch_index_label_map[diode_i][1])
-            #     else:
-            #         diode_column_label.append(self.switch_index_label_map[diode_i][0])
-            
-            
-            # self.C1_SW, self.C_SW, self.D_SW, self.C_impulse_SW, self.D_impulse_SW, self.C_non_impulse_SW, self.D_non_impulse_SW,  self.Z_hat_SW_A, self.Z_hat_SW_B = retrieve_Zsw_hat(  
-            #                     A=self.A, B=self.B, C=self.C, D=self.D, C1=self.C1, 
-            #                 C_impulse_matrix=self.C_impulse, C_nonimpulse_matrix=self.C_non_impulse,
-            #                 D_impulse_matrix=self.D_impulse, D_nonimpulse_matrix=self.D_non_impulse,
-            #                 x_hat_labels=self.network_matrix.x_hat_labels, u_labels=self.network_matrix.u_labels,
-            #                 diode_column_labels=diode_column_label, y_labels=self.network_matrix.y_labels,
-                      
-            #                 element_name_obj_map=self.network_matrix.element_name_obj_map,
-            #                 m_column_labels_to_obj_map=self.network_matrix.m_column_labels_to_obj_map
-            #                 )
-    
-            self.diode_index_y_index_mapping = self.diode_interest_index_in_y_labels()
-
-            # check if they are the same or not
-            
-            
-
-            # now, Cache all the matrix that relateds to swicth state changing
-            # extract the y value that matters to the diode Either diode current/voltage  
-
-            self.C1_diode_sw, self.C_diode_sw, self.D_diode_sw, \
-                self.C_mult_A, self.C_mult_B = self.get_diode_softswitch_interest_matrix(
-                    C1 = Matrix(self.C1), A = Matrix(self.A), B= Matrix(self.B), C= Matrix(self.C), D= Matrix(self.D),
-                    diode_ind_to_y_ind = self.diode_index_y_index_mapping
-                )
-            
-            I_A_dependent = np.identity(self.A_dependent.shape[0], dtype=np.float32)#  sp.eye( self.A_dependent.shape[0] )
-            
-            # The matrix for handling impulse response of the diode
-            # the impulse is the difference of (x_next-x)
-            self.C_diode_impulse_sw = np.matmul(  self.C1_diode_sw, ( sp.matrix2numpy(self.A_dependent, dtype=np.float32) - I_A_dependent ))  # for finding C_impulse, just multiply x_cur with this matrix
-            self.C_diode_natural_sw = self.C_diode_sw.copy()
-            self.D_diode_natural_sw = self.D_diode_sw.copy()
-            self.C_diode_explicit_der_mult_delta_t_sw = self.C_diode_natural_sw + np.multiply(self.C_mult_A, 1/self.iteration_frequency)
-            self.D_diode_explicit_der_mult_delta_t_sw  = self.D_diode_natural_sw + np.multiply(self.C_mult_B, 1/self.iteration_frequency)
- 
-            
-            # discretized A,B,C,D
-            
-            self.A = sp.matrix2numpy(self.A.subs(self.network_matrix.symbolic_to_value_map), dtype=np.float32)
-            self.B = sp.matrix2numpy(self.B.subs(self.network_matrix.symbolic_to_value_map), dtype=np.float32)
-            self.C = sp.matrix2numpy(self.C.subs(self.network_matrix.symbolic_to_value_map), dtype=np.float32)
-            self.D = sp.matrix2numpy(self.D.subs(self.network_matrix.symbolic_to_value_map), dtype=np.float32)
-            self.C1 = sp.matrix2numpy(self.C1.subs(self.network_matrix.symbolic_to_value_map), dtype=np.float32)
-            if self.numberical_integrate_method == 0:
-                self.solver_zero_input_res, self.solver_zero_state_res = get_pade_03_integeration(self.A , self.B, 1/self.iteration_frequency)
-            elif self.numberical_integrate_method == 1:
-                self.solver_zero_input_res, self.solver_zero_state_res = get_pade_0_2_matrix(self.A, self.B, 1/self.iteration_frequency)
-            elif self.numberical_integrate_method == 2:
-                self.solver_zero_input_res, self.solver_zero_state_res = get_radau_integration(self.A, self.B, 1/self.iteration_frequency)                
-            else:
-                raise ValueError("unknown integration method")
-            #self.solver_zero_input_res, self.solver_zero_state_res = get_trapezoid_integration(self.A, self.B, 1/self.iteration_frequency)   
-            # self.solver_zero_input_res, self.solver_zero_state_res = get_tustin_integration(self.A, self.B, 1/self.iteration_frequency)    
-            # self.solver_zero_input_res, self.solver_zero_state_res = get_radau_integration(self.A, self.B, 1/self.iteration_frequency)         
-            #self.solver_zero_input_res, self.solver_zero_state_res = get_backward_euler_integartion(self.A, self.B, 1/self.iteration_frequency)
-            self.A_dependent = sp.matrix2numpy(self.A_dependent.subs(self.network_matrix.symbolic_to_value_map), dtype=np.float32)
-            self.B_dependent = sp.matrix2numpy(self.B_dependent.subs(self.network_matrix.symbolic_to_value_map), dtype=np.float32)
-            self.C_impulse = sp.matrix2numpy(self.C_impulse.subs(self.network_matrix.symbolic_to_value_map), dtype=np.float32)
-            self.C_non_impulse = sp.matrix2numpy(self.C_non_impulse.subs(self.network_matrix.symbolic_to_value_map), dtype=np.float32)
-            self.D_impulse = sp.matrix2numpy(self.D_impulse.subs(self.network_matrix.symbolic_to_value_map), dtype=np.float32)
-            self.D_non_impulse = sp.matrix2numpy(self.D_non_impulse.subs(self.network_matrix.symbolic_to_value_map), dtype=np.float32)
-            self.x_next_with_dep_A  = np.matmul(self.A_dependent,  self.solver_zero_input_res) #TODO:FIXME: rename this variable, it should be solver_zero_input_res_mul_a_depenednt
-            self.X_next_with_dep_B = np.matmul(self.A_dependent, self.solver_zero_state_res) #TODO: rename this variable, it should be solver_zero_state_res_mul_a_depenednt
-            
-            self.form_AB_CD_nonimp_CD_imp_mat()
-            self.form_C1DSW_mat()
-            cache_Data = [
-                self.network_matrix.M.copy(), 
-                self.C1.copy(), self.C.copy(), self.D.copy(),
-                self.M0.copy(), self.A.copy(), self.B.copy(),
-
-                self.y_dep_labels.copy(),
-                self.A_dependent.copy(),
-                self.B_dependent.copy(),
-
-                self.forced_switch_mapping.copy(),
-                self.C_impulse.copy(),
-                self.C_non_impulse.copy(),
-                self.D_impulse.copy(),
-                self.D_non_impulse.copy(),
-
-
-                self.Q.copy(),
-                self.independent_state_labels.copy(),
-                self.dependent_state_labels.copy(),
-                self.solver_zero_input_res.copy(),
-                self.solver_zero_state_res.copy(),
-                self.diode_index_y_index_mapping.copy(),
-                self.C1_diode_sw.copy(),
-                self.C_diode_sw.copy(),
-                self.D_diode_sw.copy(),
-                self.C_mult_A.copy(),
-                self.C_mult_B.copy(),
-                self.C_diode_impulse_sw.copy(),
-                self.C_diode_natural_sw.copy(),
-                self.D_diode_natural_sw.copy(),
-                self.C_diode_explicit_der_mult_delta_t_sw.copy(),
-                self.D_diode_explicit_der_mult_delta_t_sw.copy(),
-                self.x_next_with_dep_A.copy(),
-                self.X_next_with_dep_B.copy(),
-                self.C1_DSW.copy(),
-                self.A_B_C_D_nonimp_C_D_imp.copy(),
-            ]
-
-            self.M_cache[key] = cache_Data
-                        
-            
-        else:
-            cache_Data = self.M_cache[key]
-            
-            if self.cache_file is None:
-                self.network_matrix.M = cache_Data[0].copy()
-                self.C1 = cache_Data[1].copy()
-                self.C = cache_Data[2].copy()
-                self.D = cache_Data[3].copy()
-                self.M0 = cache_Data[4].copy()
-                self.A = cache_Data[5].copy()
-                self.B = cache_Data[6].copy()
-
-                self.y_dep_labels = cache_Data[7].copy()
-                self.A_dependent = cache_Data[8].copy()
-                self.B_dependent = cache_Data[9].copy()
-
-                self.forced_switch_mapping = cache_Data[10].copy()
-                self.C_impulse = cache_Data[11].copy()
-                self.C_non_impulse = cache_Data[12].copy()
-                self.D_impulse = cache_Data[13].copy()
-                self.D_non_impulse = cache_Data[14].copy()
-
-
-                self.Q = cache_Data[15].copy()
-                self.independent_state_labels = cache_Data[16].copy()
-                self.dependent_state_labels = cache_Data[17].copy()
-                self.solver_zero_input_res = cache_Data[18].copy()
-                self.solver_zero_state_res = cache_Data[19].copy()
-                self.diode_index_y_index_mapping = cache_Data[20].copy()
-                self.C1_diode_sw = cache_Data[21].copy()
-                self.C_diode_sw = cache_Data[22].copy()
-                self.D_diode_sw = cache_Data[23].copy()
-                self.C_mult_A = cache_Data[24].copy()
-                self.C_mult_B = cache_Data[25].copy()
-                self.C_diode_impulse_sw = cache_Data[26].copy()
-                self.C_diode_natural_sw = cache_Data[27].copy()
-                self.D_diode_natural_sw = cache_Data[28].copy()
-                self.C_diode_explicit_der_mult_delta_t_sw = cache_Data[29].copy()
-                self.D_diode_explicit_der_mult_delta_t_sw = cache_Data[30].copy()
-                self.x_next_with_dep_A = cache_Data[31].copy()
-                self.X_next_with_dep_B = cache_Data[32].copy()
-                self.C1_DSW = cache_Data[33].copy()
-                self.A_B_C_D_nonimp_C_D_imp = cache_Data[34].copy()
-            else:
-                self.C1_DSW = cache_Data[0].copy()
-                self.A_B_C_D_nonimp_C_D_imp = cache_Data[1].copy()
-
-    def initialize_data(self):
-        
-        
-        s_size = len(self.network_matrix.s_labels)
-        
-        self.switch_state = [False] * s_size
-        self.switch_triggered = [False] * s_size 
-
-        
-        for i in range(s_size):
-            s_lab = self.network_matrix.s_labels[i]
-            ele = self.network_matrix.m_column_labels_to_obj_map[s_lab]
-            
-            
-            ind = i
-            self.switch_label_index_map[ele.element_current_name] = ind
-            self.switch_label_index_map[ele.element_voltage_name] = ind
-            self.switch_index_label_map[ind] = (ele.element_voltage_name, ele.element_current_name)
-            if isinstance(ele, Diode):
-
-                self.switch_state[ind]  =ele.initial_switch_state
-                self.switch_triggered[ind] =  False 
-                self.diode_index.append(ind)
-            else:
-                assert isinstance(ele, ExternalSwitch)
-                self.switch_state[ind] =  None
-                self.switch_triggered[ind] = False
-  
-                self.external_switch_index.append(ind)
-                
-        self.swap_col_and_update([])
-
-        
-    def update(self, message:Message):
-        
+    def update(self, message: Message):
         if isinstance(message, SystemTimeMessage):
             self.cur_system_time = message.get_time()
-        else:
-            assert self.cur_system_time == message.system_time
-            can_receive = self.cur_system_time == 0 or is_rise_edge(self.iteration_frequency, self.cur_system_time)
-            if not can_receive:
-                return
-            # means can receive
-            
-            if isinstance(message, VoltageCurrentMessage):
-                if message.source_column_label not in self.u_label_map.keys():
-                    ind = len(self.u_label_map)
-                    self.u_label_map[message.source_column_label]  = ind
-                    self.u[0,ind] = message.value
-                else:
-                    ind = self.u_label_map[message.source_column_label]
-                    self.u[0,ind] = message.value
-                
-                for key, value in self.u_label_map.items():
-                    if key not in self.u_record:
-                        self.u_record[key] = [message.value]
-                    else:
-                        self.u_record[key].append(message.value)
-
-                    
-            elif isinstance(message, OversamplingMessage):
-
-                
-                if message.system_time  == 0:
-                    for key, value in message.switch_states_map.items():
-                        
-                        ind = self.switch_label_index_map[key]
-                        self.switch_state[ind] = True if value else False
-                        self.switch_triggered[ind] = False
-
-                    # sanity check switch initial state in alignment with the state it received initially
-                
-                    for lab in self.network_matrix.s_labels:
-                        ele = self.network_matrix.m_column_labels_to_obj_map[lab]
-                        sw_ind = self.switch_label_index_map[lab]
-                        
-                        if self.switch_state[sw_ind] is False:
-                            assert ele.element_voltage_name == lab
-                        else:
-                            assert self.switch_state[sw_ind] is True
-                            assert ele.element_current_name == lab
-                    
-                    # self.build_truth_table_for_impulse_response()
-                    if len(self.switch_state) > 0:
-                        self.iterative_all_possible_switch_scenarion()
-                        
-                
-                else:
-                    for key, value in message.switch_states_map.items():
-                        ind = self.switch_label_index_map[key]
-                        if value != self.switch_state[ind]:
-                            self.switch_triggered[ind] = True
-                        else:
-                            self.switch_triggered[ind] = False
-                        self.switch_state[ind] = True if value else False
+            return
+        assert self.cur_system_time == message.system_time
+        if not self._on_step():
+            return
+        if isinstance(message, VoltageCurrentMessage):
+            label = message.source_column_label
+            self.u[self.u_label_map[label], 0] = message.value
+            self.u_record.setdefault(label, []).append(message.value)
+        elif isinstance(message, OversamplingMessage):
+            if message.system_time == 0:
                 for key, value in message.switch_states_map.items():
-                    if key not in self.switch_record:
-                        self.switch_record[key] = [value]
-                    else:
-                        self.switch_record[key].append(value)
- 
+                    ind = self.switch_label_index_map[key]
+                    self.switch_state[ind] = bool(value)
+                    self.switch_triggered[ind] = False
+                # every element's column must match its initial state
+                for lab in self.network_matrix.s_labels:
+                    ele = self.network_matrix.m_column_labels_to_obj_map[lab]
+                    idx = self.switch_label_index_map[lab]
+                    assert lab == (ele.element_current_name if self.switch_state[idx] else ele.element_voltage_name)
+                if len(self.switch_state) > 0:
+                    self.iterative_all_possible_switch_scenarion()
             else:
-                raise ValueError("Unexpected case occurred")
-            
+                for key, value in message.switch_states_map.items():
+                    ind = self.switch_label_index_map[key]
+                    self.switch_triggered[ind] = bool(value) != self.switch_state[ind]
+                    self.switch_state[ind] = bool(value)
+            for key, value in message.switch_states_map.items():
+                self.switch_record.setdefault(key, []).append(value)
+        else:
+            raise ValueError(f"unexpected message {type(message).__name__}")
+
     def publish(self):
-        can_process = self.cur_system_time == 0 or is_rise_edge(self.iteration_frequency, self.cur_system_time)
-        if can_process:
+        if self._on_step():
             self.iteration()
-            
 
+    # ------------------------------------------------------------ stepping
+    def handle_external_switch(self) -> int:
+        """Swap the network columns of external switches toggled this step."""
+        list_to_swap = []
+        for i, triggered in enumerate(self.switch_triggered):
+            if triggered:
+                sw_volt_lab, sw_I_lab = self.switch_index_label_map[i]
+                # the column still holds the old state's label; swap it to the new one
+                old_lab = sw_volt_lab if self.switch_state[i] else sw_I_lab
+                assert self.network_matrix.s_labels[i] == old_lab
+                list_to_swap.append(old_lab)
+        if list_to_swap:
+            self.swap_col_and_update(list_to_swap, assert_no_cache=True)
+        return len(list_to_swap)
 
-    def plot_switch_graph(self):
-        time_np_array = np.array(self.time_t)
-        switch_state_np_array = np.array(self.switch_state_output)
-        switch_triggered_np_array = np.array(self.switch_triggered_output)
+    IMPULSE_REL_TOL = 1e-6   # |impulse| below this fraction of |row|.|[x;u]| counts as zero
 
-        # Create subplots
-        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, 
-                            subplot_titles=("Switch Triggered Signals", "Switch State Signals"))
-        
-        for i in range(self.network_matrix.s_labels_size):
-            lab = self.network_matrix.s_labels[i]
-            ele = self.network_matrix.m_column_labels_to_obj_map[lab]
-            if isinstance(ele, ExternalSwitch):
-                # Add triggered signals
-                fig.add_trace(
-                    go.Scatter(x=time_np_array, y=switch_triggered_np_array[:, i],
-                            mode='lines', name=f"{ele.name} Triggered"),
-                    row=1, col=1
-                )
-                
-                # Add state signals
-                fig.add_trace(
-                    go.Scatter(x=time_np_array, y=switch_state_np_array[:, i],
-                            mode='lines', name=f"{ele.name} State"),
-                    row=2, col=1
-                )
-        
-        # Update layout for better visualization
-        fig.update_layout(
-            title="Switch State and Triggered Signals",
-            xaxis_title="Time",
-            yaxis_title="State",
-            # height=600,
-            # width=900,
-            template="plotly_white"
-        )
-        
-        fig.show()
+    def update_diodes(self, topology_changed: bool, x_u: npt.NDArray) -> list[int]:
+        """Single pass of the diode rule on the decision rows (see _form_C1_DSW).
 
-
-    def plot_output_graph(self, ax1_y_ticks=None, ax2_y_ticks=None, outputfile_name="output.csv"):
-        time_np_array = np.array(self.time_t)
-        y_output_np_array = np.array(self.y_output, dtype=np.float32).squeeze()
-
-        y_output_column_names = ["time"]
-        # Create subplots for current and voltage
-        # Create subplots for current and voltage
-        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, 
-                            subplot_titles=("Voltage", "Current"))
-
-        # Add lines to the plot
-        for i in range(self.network_matrix.y_label_size):
-            lab = self.network_matrix.y_labels[i]
-            ele = self.network_matrix.m_column_labels_to_obj_map[lab]
-
-            if isinstance(ele, Voltmeter):
-                y_data = y_output_np_array if len(y_output_np_array.shape) == 1 else y_output_np_array[:, i]
-                fig.add_trace(
-                    go.Scatter(x=time_np_array, y=y_data, 
-                            mode='lines', name=f"Voltage: {ele.name}"),
-                    row=1, col=1
-                )
-                y_output_column_names.append(f"Voltage: {ele.name}")
+        OFF -> ON : impulse in diode voltage > 0 when the topology just changed,
+                    or voltage now > 0 and still > 0 one step ahead.
+        ON -> OFF : impulse in diode current < 0 when the topology just changed,
+                    or current now < 0 and still < 0 one step ahead.
+        Every diode is decided in the topology after the external switches
+        moved, so a diode whose change is forced by another diode's change
+        follows one step later.  (Re-deciding in the new topology was tried and
+        made the LLC less accurate: at coarse steps the second pass reacts to
+        the overshoot caused by detecting zero crossings on the step grid.)
+        An impulse smaller than IMPULSE_REL_TOL of the sum of the magnitudes it
+        is computed from is treated as zero: it is then cancellation round-off
+        (seen as +-1e-19 in the LLC), and its sign would otherwise differ between
+        float64 and float32 (NPU) runs.
+        Returns the s-indices that toggled.
+        """
+        d = self.diode_number()
+        C1_DSW_res = self.cur.C1_DSW @ x_u
+        impulse = C1_DSW_res[0:d, 0].copy()
+        scale = np.abs(self.cur.C1_DSW[0:d]) @ np.abs(x_u)
+        impulse[np.abs(impulse) <= self.IMPULSE_REL_TOL * scale[:, 0]] = 0.0
+        natural = C1_DSW_res[d:2 * d, 0]
+        z_next = C1_DSW_res[2 * d:, 0]
+        labels_to_swap, toggled = [], []
+        for k, i in enumerate(self.diode_index):
+            volt_lab, I_lab = self.switch_index_label_map[i]
+            if not self.switch_state[i]:
+                if (topology_changed and impulse[k] > 0) or (natural[k] > 0 and z_next[k] > 0):
+                    self.switch_state[i] = True
+                    labels_to_swap.append(volt_lab)
+                    toggled.append(i)
             else:
-                y_data = y_output_np_array if len(y_output_np_array.shape) == 1 else y_output_np_array[:, i]
-                fig.add_trace(
-                    go.Scatter(x=time_np_array, y=y_data, 
-                            mode='lines', name=f"Current: {ele.name}"),
-                    row=2, col=1
-                )
-                y_output_column_names.append(f"Current: {ele.name}")
-        # Update layout for grids and legends
-        fig.update_layout(
-            title="Output Graph",
-    
-            showlegend=True, 
-        )
+                if (topology_changed and impulse[k] < 0) or (natural[k] < 0 and z_next[k] < 0):
+                    self.switch_state[i] = False
+                    labels_to_swap.append(I_lab)
+                    toggled.append(i)
+        if labels_to_swap:
+            self.swap_col_and_update(labels_to_swap, assert_no_cache=True)
+        return toggled
 
-        # Set axis titles and tick intervals
+    def iteration(self):
+        if self.cur_system_time == 0.0:
+            self.swap_col_and_update([])
+        self.switch_diode_status_record.setdefault("state", []).append(bool_list_to_uint32(self.switch_state))
+
+        x_u = np.concatenate((self.x, self.u), axis=0)
+        n_toggled = self.handle_external_switch()
+        self.update_diodes(n_toggled > 0, x_u)
+
+        n_x, n_y = self.state_number(), self.output_number()
+        res = self.cur.A_B_C_D_nonimp_C_D_imp @ x_u
+        self.y_cur = res[n_x:n_x + n_y] + res[n_x + n_y:n_x + 2 * n_y]
+        if self.cur.J is not None:
+            self.x_output.append((self.cur.J @ self.x + self.cur.K @ self.u)[:, 0].tolist())
+        self.x = res[:n_x]
+
+        self.time_t.append(self.cur_system_time)
+        self.y_output.append(self.y_cur[:, 0].tolist())
+
+    # -------------------------------------------------------------- results
+    def output_names(self) -> list[str]:
+        names = []
+        for lab in self.network_matrix.y_labels:
+            ele = self.network_matrix.m_column_labels_to_obj_map[lab]
+            names.append(f"Voltage: {ele.name}" if isinstance(ele, Voltmeter) else f"Current: {ele.name}")
+        return names
+
+    def output_dataframe(self):
+        import pandas as pd
+        y = np.asarray(self.y_output, dtype=np.float64).reshape(len(self.time_t), -1)
+        df = pd.DataFrame(y, columns=self.output_names())
+        df.insert(0, "time", np.asarray(self.time_t))
+        return df
+
+    def save_output_csv(self, outputfile_name: str):
+        self.output_dataframe().to_csv(outputfile_name, index=False)
+
+    def plot_output_graph(self, ax1_y_ticks=None, ax2_y_ticks=None, outputfile_name: str | None = "output.csv"):
+        import plotly.graph_objects as go
+        from plotly.subplots import make_subplots
+        df = self.output_dataframe()
+        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, subplot_titles=("Voltage", "Current"))
+        for name in df.columns[1:]:
+            fig.add_trace(go.Scatter(x=df["time"], y=df[name], mode="lines", name=name),
+                          row=1 if name.startswith("Voltage") else 2, col=1)
+        fig.update_layout(title="Output Graph", showlegend=True)
         fig.update_xaxes(title_text="Time", row=2, col=1)
         fig.update_yaxes(title_text="Voltage", row=1, col=1)
         fig.update_yaxes(title_text="Current", row=2, col=1)
-
         if ax1_y_ticks is not None:
             fig.update_yaxes(tickmode="linear", dtick=ax1_y_ticks, row=1, col=1)
         if ax2_y_ticks is not None:
             fig.update_yaxes(tickmode="linear", dtick=ax2_y_ticks, row=2, col=1)
+        fig.show()
+        if outputfile_name:
+            df.to_csv(outputfile_name, index=False)
 
-        # Display the figure
-        fig.show()  
-        
-        time_np_array = time_np_array.reshape(-1, 1)
-        # for outputing
-        combined_array = np.hstack((time_np_array, y_output_np_array))
-        df = pd.DataFrame(combined_array, columns=y_output_column_names)
-        df.to_csv(outputfile_name, index=False)
-
-    def get_x_hat(self,):
-        warnings.warn("old_function is deprecated", DeprecationWarning, stacklevel=2)
-        return  np.matmul(self.A, self.get_x_cur_with_dep()) +np.matmul(self.B, self.u)
-    def handle_external_switch(self, enable_checks = True ):
-        
-        switch_triggere_labels = []
-        
-        list_to_swap = []
-        for i in range(len(self.switch_triggered)):
-            if self.switch_triggered[i] :
-                sw_volt_lab, sw_I_lab = self.switch_index_label_map[i]
-                if self.switch_state[i]:
-                    list_to_swap.append(sw_volt_lab)
-                    if enable_checks:
-                        assert self.network_matrix.s_labels[i] == sw_volt_lab  # because switch is on, get the I labe
-                else:
-                    list_to_swap.append(sw_I_lab)
-                    if enable_checks:
-                        assert self.network_matrix.s_labels[i] == sw_I_lab
-                switch_triggere_labels.append(sw_volt_lab)  
-        
-        self.swap_col_and_update(list_to_swap, assert_no_cache=True)     
-        return len(switch_triggere_labels)
-    def handle_diode_soft_switch(self, x_for_update):
-        # non_impulse_val_tmp = np.matmul( non_impulse_C ,x_for_update, dtype=np.float32) +  np.matmul( non_impulse_D ,self.u, dtype=np.float32)
-        # z_prime_tmp =  np.matmul(Z_hat_SW_A, x_for_update) + np.matmul(Z_hat_SW_B, self.u)
-        # z_next_tmp = z_prime_tmp*(1/self.iteration_frequency) + non_impulse_val_tmp  # predice next step diode current/value
-        
-        
-        
-        non_impulse_val = np.matmul(self.C_diode_natural_sw, x_for_update, dtype=np.float32) + np.matmul(self.D_diode_natural_sw, self.u)
-        z_next = np.matmul(self.C_diode_explicit_der_mult_delta_t_sw,x_for_update) + np.matmul(self.D_diode_explicit_der_mult_delta_t_sw, self.u)
-        # np.testing.assert_almost_equal(non_impulse_val_tmp, non_impulse_val, decimal=5)
-        # # np.testing.assert_almost_equal(z_prime, z_prime_tmp, decimal=5)
-        # np.testing.assert_almost_equal(z_next, z_next_tmp, decimal=3)
-        
-        return non_impulse_val, z_next
-    
-    
-
-    def update_both_impulse_non_impulse(self, external_switch_toggled, C1_DSW_mat_res:npt.NDArray
-                                        ):
-        
-        # the impulse_val, non_impulse_val, and z_next all in Dimension (diode_number x 1)
-
-        swapped_flag = False
-    
-        diode_number = len(self.diode_index)
-        state_number = self.x_with_dep.shape[0]
-        input_number = self.u.shape[0]
-
-        impulse_val =   C1_DSW_mat_res[0:diode_number]
-        non_impulse_val = C1_DSW_mat_res[diode_number: diode_number*2]
-        z_next = C1_DSW_mat_res[diode_number*2: ]
-        
-
-        
-        labels_to_swap = []
-
-        for diode_idx,  i in enumerate(self.diode_index):
-            volt_lab, I_lab = self.switch_index_label_map[i]
-            diode_state = self.switch_state[i]
-            volt_nonimpulse = current_nonimpulse = non_impulse_val[diode_idx]
-            volt_impulse = current_impulse = impulse_val[diode_idx]
-
-            if  (external_switch_toggled and volt_impulse > 0) or (  diode_state is False and volt_nonimpulse>0  and  z_next[diode_idx] > 0 ):
-                self.switch_state[i] = True
-                labels_to_swap.append(volt_lab)
-
-            elif (external_switch_toggled and current_impulse <0) or ( diode_state is True and current_nonimpulse < 0   and z_next[diode_idx] < 0):
-                self.switch_state[i] = False
-                labels_to_swap.append(I_lab)
- 
-            else:
-                pass
-                
-
-        
-        if len(labels_to_swap) > 0:
-            self.swap_col_and_update(labels_to_swap, assert_no_cache=True)
-            swapped_flag = True
-
-            
-        return swapped_flag
+    def plot_switch_graph(self):
+        import plotly.graph_objects as go
+        from plotly.subplots import make_subplots
+        t = np.asarray(self.time_t)
+        fig = make_subplots(rows=1, cols=1, subplot_titles=("Switch state",))
+        for lab, values in self.switch_record.items():
+            ele = self.network_matrix.m_column_labels_to_obj_map[lab]
+            fig.add_trace(go.Scatter(x=t, y=np.asarray(values, dtype=int), mode="lines", name=ele.name))
+        fig.update_layout(xaxis_title="Time", yaxis_title="State", template="plotly_white")
+        fig.show()
 
 
-    
-    def update_y_cur(self, use_impulse, x_for_update, u_for_update, C_impulse, D_impulse, C_nonimpulse, D_nonimpulse):
+def run_simulation(netlist: list[str], end_sim_t: float, iteration_frequency: float, *,
+                   supress_inconsistency: bool = False, integration_method: str = "zoh",
+                   cache_file: str | None = None, h5_output_file: str = "",
+                   show_progress: bool = True) -> StateSpaceSimulationModule:
+    """Build the circuit from a netlist, simulate it and return the state-space module.
 
-        
-        imp_c = np.matmul(C_impulse, x_for_update, dtype=np.float32) 
-        imp_D = np.matmul(D_impulse, u_for_update, dtype=np.float32)
-        non_imp = np.matmul(C_nonimpulse, x_for_update, dtype=np.float32) + np.matmul(D_nonimpulse, u_for_update, dtype=np.float32)
-        
-        imp = imp_c + imp_D
+    Results are in .time_t, .y_output (see .output_dataframe()) and .x_output.
+    """
+    net = system_realization(list(netlist), supress_inconsistency)
+    mm = MessageManager()
+    time_msg = SystemTimeMessage(message_manager=mm)
+    sw_msgs = [SwitchMessage(message_manager=mm) for _ in net.external_switch_labels]
+    src_msgs = [VoltageCurrentMessage(manager=mm) for _ in net.u_labels]
+    over_msg = OversamplingMessage(message_manager=mm)
 
-        if use_impulse:
-            
-            self.y_cur = non_imp + imp
-        else:
+    ss = StateSpaceSimulationModule(net, iteration_frequency, integration_method)
+    ss.cache_file = cache_file
+    over = SwitchOversampleModule(sample_frequency=iteration_frequency, network_matrix=net, oversample_message=over_msg)
+    sources = [VoltageCurrentSimulationModule(net.m_column_labels_to_obj_map[lab], src_msgs[i])
+               for i, lab in enumerate(net.u_labels)]
+    switches = []
+    for i, lab in enumerate(net.external_switch_labels):
+        ele = net.m_column_labels_to_obj_map[lab]
+        assert isinstance(ele, ExternalSwitch)
+        switches.append(SwitchSimulationModule(ele, sw_msgs[i], system_clock_frequency=iteration_frequency))
+    clock = SystemClockSimulationModule(iteration_frequency, time_msg)
 
-            self.y_cur = non_imp 
-            
+    for mod in [over, ss] + sources + switches:
+        time_msg.attach(mod)
+    for mod in switches:
+        mod.switch_message.attach(over)
+    for mod in sources:
+        mod.voltage_current_source_message.attach(ss)
+    over_msg.attach(ss)
+    clock.update_list_of_node_module([ss, over] + sources + switches)
 
-
-    def get_x_cur_with_dep(self):
-
-        return self.x_with_dep
-
-
-    def form_C1DSW_mat(self):
-        
-        diode_number = self.diode_number()
-        state_number = self.state_number()
-        input_number = self.input_number()
-        # for impulse response of diode, natural response of diode, and z_next of diode 
-        self.C1_DSW = np.zeros( (diode_number*3, state_number + input_number ), dtype=np.float32  )
-
-        self.C1_DSW[0:diode_number, 0:state_number] = self.C_diode_impulse_sw
-        self.C1_DSW[ diode_number: diode_number*2, :] =  np.concat((self.C_diode_natural_sw, self.D_diode_natural_sw), axis=1)
-        self.C1_DSW [diode_number*2:, :] = np.concat((self.C_diode_explicit_der_mult_delta_t_sw, self.D_diode_explicit_der_mult_delta_t_sw), axis=1)
-    
-    def form_AB_CD_nonimp_CD_imp_mat(self):
-        output_number = self.output_number()
-        state_number = self.state_number()
-        input_number = self.input_number()
-        self.A_B_C_D_nonimp_C_D_imp  =np.zeros( (state_number+2*output_number, state_number + input_number ), dtype=np.float32  )
-
-        self.A_B_C_D_nonimp_C_D_imp[0:state_number,  0:state_number] = self.x_next_with_dep_A
-        self.A_B_C_D_nonimp_C_D_imp[0:state_number, state_number:] = self.X_next_with_dep_B
-        self.A_B_C_D_nonimp_C_D_imp[state_number:state_number+output_number, 0:state_number] = self.C_non_impulse
-        self.A_B_C_D_nonimp_C_D_imp[state_number:state_number+output_number, state_number:] = self.D_non_impulse
-        self.A_B_C_D_nonimp_C_D_imp[state_number+output_number: state_number+output_number*2, 0:state_number] = self.C_impulse
-        self.A_B_C_D_nonimp_C_D_imp[state_number+output_number : state_number+output_number*2, state_number:] = self.D_impulse
-        
-    def iterative_x(self, x_for_iteration, zero_input, zero_state):
-        x_before = x_for_iteration.copy()
-        x_t = state_iteration(x_before, zero_input,zero_state, self.u)
-        self.__x_cur_ind = x_t.copy()
-        
-
-    def update_x_cur_with_dep(self, A_dependent, B_dependent):
-        self.x_with_dep =  np.matmul(A_dependent,  self.__x_cur_ind.copy(), dtype=np.float32)
-    
-        
-
-    def iteration(self):
-        x_cur_before = self.get_x_cur_with_dep().copy().astype(np.float32) 
-        u_cur_before = self.u.copy()
-        x_u_cur  = np.concat((x_cur_before, self.u), axis=0)
-        
-        
-        # if update x at this stage, it work for parallel all other iteration except the x_state iteration
-        if(self.cur_system_time == 0.0):
-            self.swap_col_and_update([])
-
-        if "state" not in self.switch_diode_status_record:
-            self.switch_diode_status_record["state"] = [  bool_list_to_uint32(self.switch_state)]
-        else:
-            self.switch_diode_status_record["state"].append(  bool_list_to_uint32(self.switch_state) )
-        switch_change_occur = self.handle_external_switch(True) # update matrixs when external switches being toggled
-
-        # demonstrate parallel of nonimpulse and impulse switch evalulation
-        m_v_value = np.matmul(self.C1_DSW, x_u_cur)
-        # update diodes states accordingly
-        diode_change_occur = self.update_both_impulse_non_impulse(switch_change_occur>0, m_v_value) # merge logic for finalize diode switching
-        
-        self.use_impulse_in_y_output = switch_change_occur or (not diode_change_occur)
-        
-        state_number: int =self.state_number()
-        output_number = self.output_number()
-
-        A_B_C_D_mat_res = np.matmul(self.A_B_C_D_nonimp_C_D_imp, x_u_cur)
-        
-        self.x_with_dep = A_B_C_D_mat_res[ 0:state_number, : ]
-        if(self.use_impulse_in_y_output):
-            self.y_cur = A_B_C_D_mat_res[ state_number:state_number + output_number, :] +A_B_C_D_mat_res[ state_number+output_number:state_number + 2*output_number, :] 
-        else:
-            self.y_cur = A_B_C_D_mat_res[ state_number:state_number + output_number, :] 
-        
-        
-
-        self.time_t.append(self.cur_system_time)
-
-        self.y_output.append(self.y_cur[:,0].tolist())
-        
+    n_steps = clock.start_simuation(end_sim_t, show_progress=show_progress)
+    if h5_output_file:
+        ss.save_iterative_matrix_to_file(h5_output_file, end_simulation_time=end_sim_t, iteration_step_number=n_steps)
+    return ss

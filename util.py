@@ -1,23 +1,14 @@
-import scipy.integrate
-import scipy.linalg
-from Element import (
-    Element, ExternalSwitch, Diode, Capacitor, Inductor,VoltageCurrentSource
-)
-from typing import Tuple
-import sympy as sp
-from sympy import Matrix, pi, pprint, Symbol, eye, zeros, simplify, BlockMatrix
-from numba import njit, prange
-import numpy as np
-import numpy.typing as npt
-import sys
-from scipy.integrate import ode,solve_ivp
 import math
+import sys
+from typing import Tuple
+
+import numpy as np
+import scipy.linalg
+import sympy as sp
 from scipy.optimize import linear_sum_assignment
+from sympy import Matrix, Symbol, simplify
 
-
-from scipy.sparse.linalg import splu, gmres
-from scipy.linalg import solve_triangular
-import scipy.sparse
+from Element import Element, Capacitor, Inductor
 
 
 def bool_list_to_uint32(bits):
@@ -153,13 +144,6 @@ def print_matrix(A_matrix, column_names: list[str], row_names: list[str], file=s
     ]
     row_label_width = max(len(row_label) for row_label in row_names)
 
-    # Determine column widths
-    col_widths = [
-        max(len(str(val)) for val in col)
-        for col in zip(*A_matrix.tolist(), column_names)
-    ]
-    row_label_width = max(len(row_label) for row_label in row_names)
-
     # Print column headers
     header = " " * (row_label_width + 1) + " ".join(
         f"{col:<{col_widths[i]}}" for i, col in enumerate(column_names)
@@ -174,7 +158,7 @@ def print_matrix(A_matrix, column_names: list[str], row_names: list[str], file=s
 
 def print_matrix_for_matlab_format(matrix: Matrix, f=sys.stdout):
 
-    print(f"\n [",file=f)
+    print("\n [", file=f)
     arr = np.array(matrix).astype(float)
     rows = []
     for row in arr:
@@ -309,9 +293,10 @@ def apply_inductance_capactiance_to_state_matrix(
     -------
     Tuple[Matrix]
         1. Mo_I is stil the original M0_I matrix
-        2. A_res, B_res, C_res, D_res is reogranized state space matrix
-        3. A_dependent_res, B_dependent_res has describe how dependent variable relates to independent variables.
-            x = A_depeendent_res*x + B_dependent_res*u retrive values of both independent and dependent state variables.
+        2. M_f = M0_I @ E with numeric values substituted
+        3. A_res, B_res, C_res, D_res is reogranized state space matrix
+        4. J_res, K_res: the state reset applied when this topology is entered,
+            x+ = J_res @ x- + K_res @ u (conserves charge and flux linkage).
     """
 
     
@@ -336,48 +321,51 @@ def apply_inductance_capactiance_to_state_matrix(
 
 
     A22_inverse = np.linalg.inv(A22)
-    M11_12_inv = np.linalg.inv(  M11- M12@A22_inverse@A21 )
-    
-    A11_new = (M11_12_inv)  @( A11 - A12@A22_inverse@A21)
-    A12_new = sp.zeros(A12.shape[0], A12.shape[1])
-    A21_new = -A22_inverse@A21@A11_new
-    
-    
-    A22_new = sp.zeros( A22.shape[0], A22.shape[1] )
-    B1_new = M11_12_inv @(B1 - A12@A22_inverse@B2)
-    B2_new = -A22_inverse@A21@B1_new
-    
-    
-    C1_new = C1-C2@A22_inverse@A21
-    C2_new = sp.zeros(C2.shape[0], C2.shape[1])
-    
-    D_new = D-C2@A22_inverse@B2
-    
-    
-    A11_dependent_matrix = sp.eye(independent_state_number) # simplify a copye of A11 matrix
-    A21_dependent_matrix = -1*A22_inverse@A21
-    B2_dependent_matrix = -1*A22_inverse@B2  # will just be zero, given B2 points to dependent state, if state is dependent, means it also not dependent on input?
-    B1_dependent_matrix = sp.zeros(B1.shape[0], B1.shape[1])
-    A12_dependent_matrix = sp.zeros( independent_state_number, dependent_state_number)
-    A22_dependent_matrix = sp.zeros(dependent_state_number, dependent_state_number)
-        
+    S = M11 - M12 @ A22_inverse @ A21          # thesis (4.16): S x1' = ...
+    S_inv = np.linalg.inv(S)
 
+    # Reduced dynamics between switching instants, thesis (4.16)-(4.19).
+    A11_new = S_inv @ (A11 - A12 @ A22_inverse @ A21)
+    A12_new = np.zeros(A12.shape)
+    A21_new = -A22_inverse @ A21 @ A11_new
+    A22_new = np.zeros(A22.shape)
+    B1_new = S_inv @ (B1 - A12 @ A22_inverse @ B2)
+    B2_new = -A22_inverse @ A21 @ B1_new
 
-    
-    A_res = sp.BlockMatrix( [ [ Matrix(A11_new),  Matrix(A12_new)],
-                             [Matrix(A21_new), Matrix(A22_new)]]   )
-    B_res = sp.BlockMatrix([ [Matrix(B1_new)], 
-                            [Matrix(B2_new)] ])
-    C_res = sp.BlockMatrix(  [ [Matrix(C1_new), 
-                                Matrix(C2_new)]] )
-    D_res =  sp.Matrix(D_new)
-    
-    A_dependent_res = sp.BlockMatrix( [  [Matrix(A11_dependent_matrix),  Matrix(A12_dependent_matrix)],
-                                        [Matrix(A21_dependent_matrix), Matrix(A22_dependent_matrix)]]  )
-    B_dependent_res = sp.BlockMatrix( [  [Matrix(B1_dependent_matrix)],
-                                       [ Matrix(B2_dependent_matrix)]] )
-    
-    return M0_I, M_f, A_res, B_res, C_res, D_res, A_dependent_res, B_dependent_res                 
+    C1_new = C1 - C2 @ A22_inverse @ A21
+    C2_new = np.zeros(C2.shape)
+    D_new = D - C2 @ A22_inverse @ B2
+
+    # State reset at a topology change: x+ = J x- + K u.
+    # Derived from (a) the new constraint rows A21 x1+ + A22 x2+ + B2 u = 0 and
+    # (b) integrating the dynamic rows across the switching instant, which
+    # gives M11 x1+ + M12 x2+ = M11 x1- + M12 x2- (charge / flux conservation).
+    # Solving both:
+    #   x1+ = S^-1 (M11 x1- + M12 x2- + M12 A22^-1 B2 u)
+    #   x2+ = -A22^-1 (A21 x1+ + B2 u)
+    # When M12 = 0 this reduces to the old A_dependent = [[I, 0], [-A22^-1 A21, 0]].
+    # J is a projection (J @ J == J) and J @ K == 0, so applying the reset on a
+    # step without a topology change leaves a consistent state unchanged.
+    J11 = S_inv @ M11
+    J12 = S_inv @ M12
+    K1 = S_inv @ M12 @ A22_inverse @ B2
+    J21 = -A22_inverse @ A21 @ J11
+    J22 = -A22_inverse @ A21 @ J12
+    K2 = -A22_inverse @ A21 @ K1 - A22_inverse @ B2
+
+    A_res = sp.BlockMatrix([[Matrix(A11_new), Matrix(A12_new)],
+                            [Matrix(A21_new), Matrix(A22_new)]])
+    B_res = sp.BlockMatrix([[Matrix(B1_new)],
+                            [Matrix(B2_new)]])
+    C_res = sp.BlockMatrix([[Matrix(C1_new), Matrix(C2_new)]])
+    D_res = sp.Matrix(D_new)
+
+    J_res = sp.BlockMatrix([[Matrix(J11), Matrix(J12)],
+                            [Matrix(J21), Matrix(J22)]])
+    K_res = sp.BlockMatrix([[Matrix(K1)],
+                            [Matrix(K2)]])
+
+    return M0_I, M_f, A_res, B_res, C_res, D_res, J_res, K_res
             
     
 def determine_dependent_independent_state_mapping(M0_I: Matrix, A_raw:Matrix,  m_pivots:list[int], u_labels:list[str], y_labels:list[str], x_hat_labels: list[str], x_hat_col_offset_in_m_pivots:int  ):
@@ -713,8 +701,8 @@ def update_system_matrix_to_reflect_dependency(M0: Matrix,
         1. M0_final, the M_0 matrix after reogranized 
         2. A_final, B_final, C_final, D_final state space matrix that fits into the standard state-space equation form
             of x_hat = A_final*x +B_final*u and y = C_final*x+D_Final*u
-        3, A_dependent_final, B_dependent_final matrix describes how dependent state variable depend on independent state variable.
-            x_value = A_dependent_final*x + B_dependent_final*u give both independent and dependent state value.
+        3. J_final, K_final: the state reset on entering this topology,
+            x+ = J_final @ x- + K_final @ u (charge/flux conserving).
         4. C_impulse, C_non_impulse, D_impulse, D_non_impulse
             C_impulse, D_impulse are matrix result from simplification of C1_final 
             C_non_impulse and D_non_impulse are result from given C, D matrix.
@@ -779,7 +767,7 @@ def update_system_matrix_to_reflect_dependency(M0: Matrix,
     E_temp = reogranize_matrix_by_row_col_mapping(E, sys_A_col_idx_map, sys_A_col_idx_map, ind_dep_A_row_idx_map, ind_dep_A_col_idx_map)
     C1_temp = reogranize_matrix_by_row_col_mapping(C1,  sys_C_row_idx_map, sys_C_col_idx_map, ind_dep_C_row_idx_map, ind_dep_C_col_idx_map)
     
-    M0_I_res, Mf_res,  A_res, B_res, C_res, D_res, A_dependent_res, B_dependent_res   = apply_inductance_capactiance_to_state_matrix(
+    M0_I_res, Mf_res,  A_res, B_res, C_res, D_res, J_res, K_res   = apply_inductance_capactiance_to_state_matrix(
         M0_I=M0_temp, E=E_temp, A=A_temp, B=B_temp, C=C_temp, D=D_temp,
         independent_state_number=len(independent_state_row_col_map), 
         dependent_state_number=len(dependent_state_row_col_map),
@@ -791,7 +779,6 @@ def update_system_matrix_to_reflect_dependency(M0: Matrix,
     
     
     # update M0_mapping with 
-    Mf_final = reogranize_matrix_by_row_col_mapping(Mf_res, ind_dep_A_row_idx_map, ind_dep_A_col_idx_map, final_sys_A_row_idx_map, final_sys_A_col_idx_map)
     M0_final = reogranize_matrix_by_row_col_mapping(M0_I_res, ind_dep_A_row_idx_map, ind_dep_A_col_idx_map, final_sys_A_row_idx_map, final_sys_A_col_idx_map)
     A_final = reogranize_matrix_by_row_col_mapping(A_res, ind_dep_A_row_idx_map, ind_dep_A_col_idx_map, final_sys_A_row_idx_map, final_sys_A_col_idx_map)
     B_final = reogranize_matrix_by_row_col_mapping(B_res, ind_dep_B_row_idx_map, ind_dep_B_col_idx_map, final_sys_B_row_idx_map, final_sys_B_col_idx_map)
@@ -799,8 +786,8 @@ def update_system_matrix_to_reflect_dependency(M0: Matrix,
     D_final = D_res[:,:]
     C1_final = reogranize_matrix_by_row_col_mapping(C1_temp, ind_dep_C_row_idx_map, ind_dep_C_col_idx_map, final_sys_C_row_idx_map, final_sys_C_col_idx_map )
     
-    A_dependent_final = reogranize_matrix_by_row_col_mapping(A_dependent_res, ind_dep_A_row_idx_map, ind_dep_A_col_idx_map, final_sys_A_row_idx_map, final_sys_A_col_idx_map )
-    B_dependent_final = reogranize_matrix_by_row_col_mapping(B_dependent_res, ind_dep_B_row_idx_map, ind_dep_B_col_idx_map, final_sys_B_row_idx_map, final_sys_B_col_idx_map)
+    J_final = reogranize_matrix_by_row_col_mapping(J_res, ind_dep_A_row_idx_map, ind_dep_A_col_idx_map, final_sys_A_row_idx_map, final_sys_A_col_idx_map )
+    K_final = reogranize_matrix_by_row_col_mapping(K_res, ind_dep_B_row_idx_map, ind_dep_B_col_idx_map, final_sys_B_row_idx_map, final_sys_B_col_idx_map)
     C1_final = C1_final@E
     
     # apply the affect of c1 to C, D matrix
@@ -856,7 +843,7 @@ def update_system_matrix_to_reflect_dependency(M0: Matrix,
     
     
 
-    return M0_final, A_final, B_final, C_final, D_final, A_dependent_final, B_dependent_final, C_impulse, C_non_impulse,\
+    return M0_final, A_final, B_final, C_final, D_final, J_final, K_final, C_impulse, C_non_impulse,\
         D_impulse, D_non_impulse,independent_state_labels_list, dependent_state_labels_list, C1_final
 
 
@@ -983,9 +970,6 @@ def retrieveSystemMatrix(
     A = -M[x_hat_row_col_offset:x_hat_row_col_offset+x_hat_labels_size, x_col_offset:zero_offset]
     B = -M[x_hat_row_col_offset:x_hat_row_col_offset+x_hat_labels_size, u_col_offset: u_col_offset+voltage_source_size+current_source_size]
       
-    print("\n")
-    print_matrix(M, m_labels,["" for x in range(M.shape[0])])
-    
     # sanity check
     if len(inconsistent_labels) == 0:
         assert_matrix_equal( Q, sp.eye(  y_labels_size, y_labels_size ))
@@ -1008,416 +992,113 @@ def transfer_func_and_poles(A: Matrix, B: Matrix, C:Matrix, D:Matrix, symbolic_v
 
 
 
-def get_backward_euler_integartion( A:  np.ndarray, B:  np.ndarray, time_t:float):
+# ---------------------------------------------------------------------------
+# Discretisation of x' = A x + B u over one step of length h (zero-order hold on u).
+# Every function returns (A_d, B_d) with x[k+1] = A_d x[k] + B_d u[k].
+# ---------------------------------------------------------------------------
 
-    eye_a =  np.eye(A.shape[0], dtype=np.float64)
-    
-    # #https://www.cs.jhu.edu/~misha/ReadingSeminar/Papers/Moler03.pdf
-    # # assume start from 0 - > result in coefficient
-    # # but still keep same integration method
-    # # but simplify alot, major issue with previous is did not use the inverse library of np
-    p =0
-    q = 1
-    a1 = np.float64(0)  # because does not exist
-    b1 = np.float64(-1)  #NOTE: new factor from the website
-    e_at_part = e_at_part =  np.linalg.inv(  eye_a +A*time_t*b1 ) #np.linalg.solve(eye_a + A*time_t*b1, eye_a) #e_at_part =  np.linalg.inv(  eye_a +A*time_t*b1 )
-    
+def get_exact_zoh(A: np.ndarray, B: np.ndarray, h: float):
+    """Exact zero-order-hold discretisation: A_d = e^{Ah}, B_d = int_0^h e^{As} ds B.
 
-    integ_part = time_t * e_at_part  # simplified out (a1-b1), since (0-(-1)) == 1
-
-    zero_state = e_at_part
-    zero_input = integ_part@B
-    return  zero_state, zero_input 
-# def backwardEulerIntegration(x_cur: np.ndarray, A:  np.ndarray, B:  np.ndarray, u:  np.ndarray, time_t:float):
-
-#     eye_a =  np.eye(A.shape[0], dtype=np.float64)
-    
-#     # #https://www.cs.jhu.edu/~misha/ReadingSeminar/Papers/Moler03.pdf
-#     # # assume start from 0 - > result in coefficient
-#     # # but still keep same integration method
-#     # # but simplify alot, major issue with previous is did not use the inverse library of np
-#     p =0
-#     q = 1
-#     a1 = np.float64(0)  # because does not exist
-#     b1 = np.float64(-1)  #NOTE: new factor from the website
-#     e_at_part = e_at_part =  np.linalg.inv(  eye_a +A*time_t*b1 ) #np.linalg.solve(eye_a + A*time_t*b1, eye_a) #e_at_part =  np.linalg.inv(  eye_a +A*time_t*b1 )
-    
-
-#     integ_part = time_t * e_at_part  # simplified out (a1-b1), since (0-(-1)) == 1
-#     p1 = e_at_part @ x_cur 
-#     p2 =  integ_part@ B @ u 
-#     res = p1+p2
-#     return  res 
+    Computed once per topology, so it costs nothing at run time. It is exact for
+    a piecewise-constant input and inherits the stability of the circuit.
+    """
+    n, m = A.shape[0], B.shape[1]
+    aug = np.zeros((n + m, n + m))
+    aug[:n, :n] = A * h
+    aug[:n, n:] = B * h
+    e = scipy.linalg.expm(aug)
+    return e[:n, :n], e[:n, n:]
 
 
-
-def get_pade_0_2_matrix(A:npt.NDArray, B:npt.NDArray, time_t):
-    eye_a =  np.eye(A.shape[0], dtype=np.float64)
-    
-    # #https://www.cs.jhu.edu/~misha/ReadingSeminar/Papers/Moler03.pdf
-    # # assume start from 0 - > result in coefficient
-    # # but still keep same integration method
-    # # but simplify alot, major issue with previous is did not use the inverse library of np
-    p =0
-    q = 1
-    a1 = np.float64(0)  # because does not exist
-    b1 = np.float64(-1)  #NOTE: new factor from the website
-    b2 = 1/2
-    
-    zero_input = e_at_part =  np.linalg.inv(  eye_a +A*time_t*b1 + np.linalg.matrix_power(A*time_t,2)*b2 ) #np.linalg.solve(eye_a + A*time_t*b1, eye_a) #e_at_part =  np.linalg.inv(  eye_a +A*time_t*b1 )
-    
-
-    integ_part = time_t * -1 * ( eye_a*b1 + A*time_t*b2 ) @e_at_part  # simplified out (a1-b1), since (0-(-1)) == 1
-    zero_state = integ_part@B # zero state response
-    return zero_input,zero_state
-
-def state_iteration(x_cur, zero_input_res, zero_state_res, u ):
-    p1 = zero_input_res @ x_cur 
-    p2 =  zero_state_res @ u 
-    res = p1+p2
-    return  res 
-# def pade_0_2_integration(x_cur: np.ndarray, A:  np.ndarray, B:  np.ndarray, u:  np.ndarray, time_t:float):
-
-#     eye_a =  np.eye(A.shape[0], dtype=np.float64)
-    
-#     # #https://www.cs.jhu.edu/~misha/ReadingSeminar/Papers/Moler03.pdf
-#     # # assume start from 0 - > result in coefficient
-#     # # but still keep same integration method
-#     # # but simplify alot, major issue with previous is did not use the inverse library of np
-#     p =0
-#     q = 1
-#     a1 = np.float64(0)  # because does not exist
-#     b1 = np.float64(-1)  #NOTE: new factor from the website
-#     b2 = 1/2
-    
-#     e_at_part = e_at_part =  np.linalg.inv(  eye_a +A*time_t*b1 + np.linalg.matrix_power(A*time_t,2)*b2 ) #np.linalg.solve(eye_a + A*time_t*b1, eye_a) #e_at_part =  np.linalg.inv(  eye_a +A*time_t*b1 )
-    
-
-#     integ_part = time_t * -1 * ( eye_a*b1 + A*time_t*b2 ) @e_at_part  # simplified out (a1-b1), since (0-(-1)) == 1
-#     p1 = e_at_part @ x_cur 
-#     p2 =  integ_part@ B @ u 
-#     res = p1+p2
-#     return  res 
-
-def get_pade_03_integeration(A:  np.ndarray, B:   np.ndarray, time_t:float):
-
-    eye_a =  np.eye(A.shape[0], dtype=np.float64)
-    
-    # #https://www.cs.jhu.edu/~misha/ReadingSeminar/Papers/Moler03.pdf
-    # # assume start from 0 - > result in coefficient
-    # # but still keep same integration method
-    # # but simplify alot, major issue with previous is did not use the inverse library of np
-    p =0
-    q = 1
-    a1 = np.float64(0)  # because does not exist
-    b1 = np.float64(-1)  #NOTE: new factor from the website
-    b2 = 1/2
-    b3= -1/3
-    
-    e_at_part = e_at_part =  np.linalg.inv(  eye_a +A*time_t*b1 + np.linalg.matrix_power(A*time_t,2)*b2 
-                                           + np.linalg.matrix_power(A*time_t, 3)*b3
-                                           ) #np.linalg.solve(eye_a + A*time_t*b1, eye_a) #e_at_part =  np.linalg.inv(  eye_a +A*time_t*b1 )
-    
-
-    integ_part = time_t * -1 * ( eye_a*b1 + A*time_t*b2 +np.linalg.matrix_power(A*time_t,2)*b3 ) @e_at_part  # simplified out (a1-b1), since (0-(-1)) == 1
-    zero_state= e_at_part
-    zero_input = integ_part@B
-    return zero_state, zero_input
-
-# def pade_0_3_integration(x_cur: np.ndarray, A:  np.ndarray, B:  np.ndarray, u:  np.ndarray, time_t:float):
-
-#     eye_a =  np.eye(A.shape[0], dtype=np.float64)
-    
-#     # #https://www.cs.jhu.edu/~misha/ReadingSeminar/Papers/Moler03.pdf
-#     # # assume start from 0 - > result in coefficient
-#     # # but still keep same integration method
-#     # # but simplify alot, major issue with previous is did not use the inverse library of np
-#     p =0
-#     q = 1
-#     a1 = np.float64(0)  # because does not exist
-#     b1 = np.float64(-1)  #NOTE: new factor from the website
-#     b2 = 1/2
-#     b3= -1/3
-    
-#     e_at_part = e_at_part =  np.linalg.inv(  eye_a +A*time_t*b1 + np.linalg.matrix_power(A*time_t,2)*b2 
-#                                            + np.linalg.matrix_power(A*time_t, 3)*b3
-#                                            ) #np.linalg.solve(eye_a + A*time_t*b1, eye_a) #e_at_part =  np.linalg.inv(  eye_a +A*time_t*b1 )
-    
-
-#     integ_part = time_t * -1 * ( eye_a*b1 + A*time_t*b2 +np.linalg.matrix_power(A*time_t,2)*b3 ) @e_at_part  # simplified out (a1-b1), since (0-(-1)) == 1
-#     p1 = e_at_part @ x_cur 
-#     p2 =  integ_part@ B @ u 
-#     res = p1+p2
-#     return  res 
+def get_pade_0_2_matrix(A: np.ndarray, B: np.ndarray, h: float):
+    """Pade(0,2): e^{z} ~ 1 / (1 - z + z^2/2). A-stable (and L-stable)."""
+    eye = np.eye(A.shape[0])
+    Ah = A * h
+    Q_inv = np.linalg.inv(eye - Ah + Ah @ Ah / 2)
+    # int_0^h e^{As} ds ~ A^-1 (Q^-1 - I) = h (I - Ah/2) Q^-1
+    A_d = Q_inv
+    B_d = h * (eye - Ah / 2) @ Q_inv @ B
+    return A_d, B_d
 
 
-# def tustin_integration_step(x_cur: np.ndarray, A: np.ndarray, B: np.ndarray, u: np.ndarray, time_t: float) -> np.ndarray:
-#     # page 47 PLECS_-_User_Manual.pdf
-    
-#     # if assume un, un-1 is the same
-    
-#     eye_A = sp.eye(A.shape[0], A.shape[1])
-#     A_d_p1 = sp.matrix2numpy( ( eye_A - (time_t/2) *A ), dtype=np.float64)
-    
-#     A_d_p1_inv = np.linalg.inv(A_d_p1)
-    
-#     A_d = A_d_p1_inv @ (eye_A + (time_t/2)*A )
-    
-#     B_d = A_d_p1_inv @B*(time_t/2)
-    
-#     return A_d*x_cur + 2*(B_d@u)  # TODO: assume un-1 and un is the same
+def get_pade_03_integeration(A: np.ndarray, B: np.ndarray, h: float):
+    """Pade(0,3): e^{z} ~ 1 / (1 - z + z^2/2 - z^3/6).
 
-def get_tustin_integration( A: np.ndarray, B: np.ndarray, time_t: float) -> np.ndarray:
-    # page 47 PLECS_-_User_Manual.pdf
-    
-    # if assume un, un-1 is the same
-    
-    eye_A = sp.eye(A.shape[0], A.shape[1])
-    A_d_p1 = sp.matrix2numpy( ( eye_A - (time_t/2) *A ), dtype=np.float64)
-    
-    A_d_p1_inv = np.linalg.inv(A_d_p1)
-    
-    A_d = A_d_p1_inv @ (eye_A + (time_t/2)*A )
-    
-    B_d = A_d_p1_inv @B*(time_t)
-    
-    
-    zero_state = A_d
-    zero_input = B_d
-    return sp.matrix2numpy(zero_state, dtype=np.float64), zero_input
+    Third order, but NOT A-stable (Ehle: Pade(p,q) is A-stable only for
+    p <= q <= p+2), so lightly damped modes can grow. Kept for comparison with
+    the thesis; prefer get_exact_zoh. (The original code used -1/3 instead of
+    -1/6 for the cubic coefficient, which made it only second order.)
+    """
+    eye = np.eye(A.shape[0])
+    Ah = A * h
+    Ah2 = Ah @ Ah
+    Q_inv = np.linalg.inv(eye - Ah + Ah2 / 2 - Ah2 @ Ah / 6)
+    # int_0^h e^{As} ds ~ A^-1 (Q^-1 - I) = h (I - Ah/2 + (Ah)^2/6) Q^-1
+    A_d = Q_inv
+    B_d = h * (eye - Ah / 2 + Ah2 / 6) @ Q_inv @ B
+    return A_d, B_d
 
 
-def get_trapezoid_integration( A:  np.ndarray, B:  np.ndarray,  time_t:float):
-    eye_a =  np.eye(A.shape[0], dtype=np.float64)
-
-   # https://www.cs.jhu.edu/~misha/ReadingSeminar/Papers/Moler03.pdf
-    # assume start from 0 - > result in coefficient
-    # but still keep same integration method
-    # but simplify a lot, by using the inverse library of np
-    p =1
-    q = 1
-    a1 = np.float64(1/2)
-    b1 = np.float64(-1/2)
-    
-    solver_part =solver_part = np.linalg.inv(  eye_a +A*time_t*b1 ) # np.linalg.solve(eye_a + A*time_t*b1, eye_a) #solver_part = np.linalg.inv(  eye_a +A*time_t*b1 )
-
-    e_at_part = (  eye_a  + A*time_t*a1  ) @ solver_part
-    integ_part = time_t*(a1-b1) * solver_part
-    # p1 = e_at_part @ x_cur 
-    # p2 =  integ_part@ B @ u 
-    
-    zero_state = e_at_part
-    zero_input = integ_part@B
-    # res = p1+p2
-    return  zero_state, zero_input 
+def get_backward_euler_integartion(A: np.ndarray, B: np.ndarray, h: float):
+    """Backward Euler (= Pade(0,1)). First order, L-stable."""
+    Q_inv = np.linalg.inv(np.eye(A.shape[0]) - A * h)
+    return Q_inv, h * Q_inv @ B
 
 
-def get_forward_euler_integration(A: np.ndarray, B: np.ndarray, time_t: float):
-    # Identity matrix of the same size as A
-    eye_a = np.eye(A.shape[0], dtype=np.float64)
-    
-    # Discretizing the system using the Forward Euler method
-    Ad = eye_a + A * time_t  # Discrete-time state transition matrix
-    Bd = B * time_t          # Discrete-time input matrix
-    
-    return Ad, Bd
+def get_trapezoid_integration(A: np.ndarray, B: np.ndarray, h: float):
+    """Trapezoidal / Tustin (= Pade(1,1)). Second order, A-stable."""
+    eye = np.eye(A.shape[0])
+    Q_inv = np.linalg.inv(eye - A * h / 2)
+    return (eye + A * h / 2) @ Q_inv, h * Q_inv @ B
 
 
-# def trapezoidalIntegration(x_cur: np.ndarray, A:  np.ndarray, B:  np.ndarray, u:  np.ndarray, time_t:float):
-    
-
-#     eye_a =  np.eye(A.shape[0], dtype=np.float64)
-
-#    # https://www.cs.jhu.edu/~misha/ReadingSeminar/Papers/Moler03.pdf
-#     # assume start from 0 - > result in coefficient
-#     # but still keep same integration method
-#     # but simplify a lot, by using the inverse library of np
-#     p =1
-#     q = 1
-#     a1 = np.float64(1/2)
-#     b1 = np.float64(-1/2)
-    
-#     solver_part =solver_part = np.linalg.inv(  eye_a +A*time_t*b1 ) # np.linalg.solve(eye_a + A*time_t*b1, eye_a) #solver_part = np.linalg.inv(  eye_a +A*time_t*b1 )
-
-#     e_at_part = (  eye_a  + A*time_t*a1  ) @ solver_part
-#     integ_part = time_t*(a1-b1) * solver_part
-#     p1 = e_at_part @ x_cur 
-#     p2 =  integ_part@ B @ u 
-#     res = p1+p2
-#     return  res 
-    
-
-# output
-# Helper function to convert matrix to string representation
-def matrix_to_string(matrix, col_labels, row_labels):
-    output = []
-    # Add column headers
-    output.append("\t" + "\t".join(str(label) for label in col_labels))
-    
-    # Add rows with labels
-    for i, row in enumerate(matrix):
-        row_str = f"{row_labels[i]}\t" + "\t".join(f"{val:8.3f}" if isinstance(val, (int, float)) else str(val) for val in row)
-        output.append(row_str)
-    
-    return "\n".join(output)
-
-            
-
-def retrieve_Zsw_hat(A: Matrix, B: Matrix, C: Matrix, D: Matrix,
-                    C1: Matrix, 
-                    C_impulse_matrix:Matrix, C_nonimpulse_matrix:Matrix, 
-                    D_impulse_matrix:Matrix, D_nonimpulse_matrix:Matrix,
-                    x_hat_labels:list[str], u_labels:list[str], diode_column_labels:list[str],
-                    y_labels: list[str], 
-                    element_name_obj_map:dict[str, Element], m_column_labels_to_obj_map:dict[str, Element]):
-    # recall original equation y = C1*x_hat + C* + Du
-    # recall that C = C_impulse + C_nonimpulse
-    # D = D_impulse + D_nonimpulse
-    Y_hat_A = C @ A
-    Y_hat_B = C@B
-    
-    C_SW = sp.zeros( len(diode_column_labels), len(x_hat_labels) )
-    D_SW = sp.zeros( len(diode_column_labels), len(u_labels) )
-    C1_SW =  sp.zeros( len(diode_column_labels), len(x_hat_labels) )
-    C_impulse_SW = sp.zeros(len(diode_column_labels), len(x_hat_labels) )
-    D_impulse_SW = sp.zeros(len(diode_column_labels), len(u_labels))
-
-    C_nonimpulse_SW = sp.zeros(len(diode_column_labels), len(x_hat_labels))
-    D_nonimpulse_SW = sp.zeros(len(diode_column_labels), len(u_labels))
-    
-    Z_hat_Sw_A = sp.zeros(len(diode_column_labels), len(x_hat_labels))
-    Z_hat_SW_B = sp.zeros(len(diode_column_labels), len(u_labels))
-    
-    for sw_index, sw in  enumerate(diode_column_labels):
-        sw_ele =  m_column_labels_to_obj_map[sw]
-        if isinstance(sw_ele, Diode):
-            if sw == sw_ele.element_voltage_name:
-                # means switch is off
-                # need to find the y rows of the voltmere
-                diode_voltmeter = element_name_obj_map[sw_ele.diode_voltmeter_name]
-                voltmeter_index = y_labels.index(diode_voltmeter.element_voltage_name)
-                C_SW[sw_index, :] = C[voltmeter_index, :]
-                D_SW[sw_index, :] = D[voltmeter_index, :]
-                C_impulse_SW[sw_index, :] = C_impulse_matrix[voltmeter_index, :]
-                D_impulse_SW[sw_index, :] = D_impulse_matrix[voltmeter_index, :]
-                C_nonimpulse_SW[sw_index, :] = C_nonimpulse_matrix[voltmeter_index, :]
-                D_nonimpulse_SW[sw_index, :] = D_nonimpulse_matrix[voltmeter_index, :]
-                C1_SW[sw_index, :]  = C1[voltmeter_index, :]
-                Z_hat_Sw_A[sw_index, :] = Y_hat_A[voltmeter_index, :]
-                Z_hat_SW_B[sw_index, :] = Y_hat_B[voltmeter_index, :]
-                
-            else:
-                # means swwitch is on
-                diode_ammeter = element_name_obj_map[sw_ele.diode_ammeter_name]
-                ammeter_index = y_labels.index(diode_ammeter.element_current_name)
-                C_SW[sw_index, :] = C[ammeter_index, :]
-                D_SW[sw_index, :] = D[ammeter_index, :]
-                C_impulse_SW[sw_index, :] = C_impulse_matrix[ammeter_index, :]
-                D_impulse_SW[sw_index, :] = D_impulse_matrix[ammeter_index, :]
-                C_nonimpulse_SW[sw_index, :] = C_nonimpulse_matrix[ammeter_index, :]
-                D_nonimpulse_SW[sw_index, :] = D_nonimpulse_matrix[ammeter_index, :]
-                C1_SW[sw_index, :]  = C1[ammeter_index, :]
-                Z_hat_Sw_A[sw_index, :] = Y_hat_A[ammeter_index, :]
-                Z_hat_SW_B[sw_index, :] = Y_hat_B[ammeter_index, :]                
-
-    
-    return C1_SW, C_SW, D_SW, C_impulse_SW, D_impulse_SW, C_nonimpulse_SW, D_nonimpulse_SW,  Z_hat_Sw_A, Z_hat_SW_B
-    
+def get_forward_euler_integration(A: np.ndarray, B: np.ndarray, h: float):
+    """Forward Euler. First order, only conditionally stable."""
+    return np.eye(A.shape[0]) + A * h, B * h
 
 
 def get_radau_integration(A: np.ndarray, B: np.ndarray, dt: float) -> Tuple[np.ndarray, np.ndarray]:
-    """Discretizes continuous-time state-space system using 3-stage Radau IIA method.
-    
-    This implementation uses the 3-stage Radau IIA method (order 5) with optimized
-    matrix operations and improved numerical stability.
-    
-    Parameters
-    ----------
-    A : np.ndarray
-        Continuous-time state matrix (n x n)
-    B : np.ndarray
-        Continuous-time input matrix (n x m)
-    dt : float
-        Time step for discretization
-    
-    Returns
-    -------
-    Tuple[np.ndarray, np.ndarray]
-        A_d : Discrete-time state matrix
-        B_d : Discrete-time input matrix
-    
-    Notes
-    -----
-    The 3-stage Radau IIA method is L-stable and particularly suitable for stiff systems.
-    This implementation uses efficient block matrix operations and stable linear solvers.
-    """
+    """3-stage Radau IIA (order 5, L-stable) applied to x' = A x + B u with u held constant."""
     n = A.shape[0]
     m = B.shape[1] if B.ndim > 1 else 1
-    
-    # Radau IIA coefficients (3 stages, order 5)
-    c = np.array([0.1550510257216822, 0.6449489742783178, 1.0])
     A_rk = np.array([
-        [0.196815477223660,  -0.065535425850198,  0.023770974348220],
-        [0.394424314739087,   0.292073411665228, -0.041548752125998],
-        [0.376403062700467,   0.512485826188421,  0.111111111111111]
+        [0.196815477223660, -0.065535425850198, 0.023770974348220],
+        [0.394424314739087, 0.292073411665228, -0.041548752125998],
+        [0.376403062700467, 0.512485826188421, 0.111111111111111]
     ])
-    b = A_rk[-1]  # Last row of A_rk gives the weights
-    
-    # Build block matrices efficiently
-    M = np.eye(3 * n) - dt * np.kron(A_rk, A)
-    
-    # Pre-compute LU decomposition of M for efficiency
-    lu, piv = scipy.linalg.lu_factor(M)
-    
-    # Compute A_d efficiently
+    b = A_rk[-1]
+    lu, piv = scipy.linalg.lu_factor(np.eye(3 * n) - dt * np.kron(A_rk, A))
     A_d = np.zeros((n, n))
     for i in range(n):
         ei = np.zeros(n)
         ei[i] = 1.0
-        rhs = np.kron(np.ones(3), A @ ei)
-        K = scipy.linalg.lu_solve((lu, piv), rhs)
-        K = K.reshape(3, n)
+        K = scipy.linalg.lu_solve((lu, piv), np.kron(np.ones(3), A @ ei)).reshape(3, n)
         A_d[:, i] = ei + dt * (b @ K)
-    
-    # Compute B_d efficiently
     B_d = np.zeros((n, m))
     for j in range(m):
         ej = np.zeros(m)
         ej[j] = 1.0
-        rhs = np.kron(np.ones(3), B @ ej)
-        K = scipy.linalg.lu_solve((lu, piv), rhs)
-        K = K.reshape(3, n)
+        K = scipy.linalg.lu_solve((lu, piv), np.kron(np.ones(3), B @ ej)).reshape(3, n)
         B_d[:, j] = dt * (b @ K)
-    
     return A_d, B_d
 
-def radau_integration_step(x_cur: np.ndarray, A: np.ndarray, B: np.ndarray, u: np.ndarray, time_t: float, dt: float) -> np.ndarray:
-    """
-    Perform one step of numerical integration using Radau's method.
 
-    Args:
-        x_cur (np.ndarray): Current state vector (shape: (6, 1)).
-        A (np.ndarray): System matrix (shape: (6, 6)).
-        B (np.ndarray): Input matrix (shape: (6, 1)).
-        u (np.ndarray): Input vector (shape: (1, 1)).
-        time_t (float): Current time.
-        dt (float): Time step size.
+INTEGRATION_METHODS = {
+    "zoh": get_exact_zoh,
+    "pade03": get_pade_03_integeration,
+    "pade02": get_pade_0_2_matrix,
+    "radau": get_radau_integration,
+    "trapezoid": get_trapezoid_integration,
+    "backward_euler": get_backward_euler_integartion,
+    "forward_euler": get_forward_euler_integration,
+}
 
-    Returns:
-        np.ndarray: Updated state vector after one integration step (shape: (6, 1)).
-    """
-    # Ensure x_cur is 1-dimensional
-    x_cur_flat = x_cur.flatten()
-    u_flat = u.flatten()
-    # Define the system dynamics (dx/dt = A*x + B*u)
-    def system_dynamics(t, x):
-        return A @ x + B @ u_flat  # u is a scalar (shape (1, 1))
 
-    # Define the time span for the current step
-    t_span = (time_t, time_t + dt)
-
-    # Use solve_ivp with Radau's method to integrate over the current step
-    sol = solve_ivp(system_dynamics, t_span, x_cur_flat, method='BDF')
-
-    # Return the updated state (last state from the solution) as a column vector
-    return sol.y[:, -1].reshape(-1, 1)
+def discretize(A: np.ndarray, B: np.ndarray, h: float, method: str = "zoh"):
+    """Return (A_d, B_d) for the named method (see INTEGRATION_METHODS)."""
+    try:
+        fn = INTEGRATION_METHODS[method]
+    except KeyError:
+        raise ValueError(f"unknown integration method {method!r}; choose from {sorted(INTEGRATION_METHODS)}") from None
+    return fn(np.asarray(A, dtype=np.float64), np.asarray(B, dtype=np.float64), h)

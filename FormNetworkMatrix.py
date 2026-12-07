@@ -14,16 +14,26 @@ from Element import (
     PortElement,
     NonPortElement,
 )
-from typing import Tuple
-from functools import cached_property, cmp_to_key
-# any example of boost
-import numpy as np
-import sympy as sp
-from sympy import Matrix, pi, pprint, Symbol, eye, zeros
-
-from util import print_matrix,  swapTwoColumn, retrieveSystemMatrix, transfer_func_and_poles, print_matrix_for_matlab_format
-import ast
+import io
+import logging
 import re
+from functools import cmp_to_key
+from typing import Tuple
+
+import sympy as sp
+from sympy import Matrix, Symbol, eye, zeros
+
+from util import print_matrix, swapTwoColumn
+
+logger = logging.getLogger(__name__)
+
+
+def _debug_matrix(title: str, matrix, column_names, row_names) -> None:
+    """Log a labelled matrix at DEBUG level (silent by default)."""
+    if logger.isEnabledFor(logging.DEBUG):
+        buf = io.StringIO()
+        print_matrix(matrix, column_names, row_names, file=buf)
+        logger.debug("%s\n%s", title, buf.getvalue())
 class NetworkMatrix:
     def __init__(
         self,
@@ -91,7 +101,7 @@ class NetworkMatrix:
         
         if simpilfied:
             M_topology = M_topology[redundant_size:, redundant_size:]
-            m_column_labels[redundant_size:]
+            m_column_labels = m_column_labels[redundant_size:]
             self.simplified = True
             self.redundant_size = 0
         else:
@@ -324,7 +334,7 @@ def read_netlis_description(
                 elif len(labels[0]) > 4 and labels[0][0:4] == "VCIS":
                     factor_val = float(labels[3])
                     factor_symbol = sp.symbols(labels[0] + "_factor")
-                    ele = DependentElement(labels[0], node_a, node_a, labels[4], factor_val, factor_symbol, "VCIS")
+                    ele = DependentElement(labels[0], node_a, node_b, labels[4], factor_val, factor_symbol, "VCIS")
                     symbollic_to_value_map[factor_symbol]  = factor_val
                 else:
                     ele = VoltageCurrentSource(
@@ -419,7 +429,7 @@ def read_netlis_description(
         node_b.node_b_element.append(ele)
 
     # sort
-    inductor_capacitor_list = inductor_capacitor_list.sort(key=lambda x: x.name)
+    inductor_capacitor_list.sort(key=lambda x: x.name)
 
 
 def gen_incident_matrix(
@@ -470,8 +480,7 @@ def gen_incident_matrix(
 
     column_names = update_column_labels(ele_name_col_map)
     row_names = update_row_labels(node_name_row_map)
-    print("Incident mateix before reogranize")
-    print_matrix(A_matrix=A_matrix, column_names=column_names, row_names=row_names)
+    _debug_matrix("Incidence matrix before reorganising", A_matrix, column_names, row_names)
 
     # do rref to get the pivot columns of A
     _, pivots = A_matrix.rref()
@@ -532,8 +541,7 @@ def gen_incident_matrix(
     
     assert all(x==y for x,y in zip(  column_names, tree_port+tree_nonport+cotree_nonport+cotree_port  ))
     
-    print("Incident mateix after reogranize")
-    print_matrix(A_matrix=A_matrix, column_names=column_names, row_names=row_names)
+    _debug_matrix("Incidence matrix after reorganising", A_matrix, column_names, row_names)
     return A_matrix, tree_port, cotree_port, tree_nonport, cotree_nonport
 
 
@@ -600,8 +608,7 @@ def system_realization(netList: list[list[str]], supress_inconsistenc=False)->Ne
     A_tree_inverse = A_matrix[0 : len(row_names), 0 : len(row_names)].inv()
 
     D_matrix = A_tree_inverse * A_matrix  #(3-30) equation in Leo-chua's book
-    print("D Cutset Matrix")
-    print_matrix(D_matrix, column_names, row_names)
+    _debug_matrix("D cutset matrix", D_matrix, column_names, row_names)
 
     a = len(tree_port)
     z = len(tree_nonport)
@@ -796,8 +803,7 @@ def system_realization(netList: list[list[str]], supress_inconsistenc=False)->Ne
 
     
     # At this point, M matrix is define exactly as (6-67) in the book by Leon-o-chu and pen-lin, and a (8) in Antonio Massarini and Ugo Reeggiani "An efficient Algorithm for the formulation of state equations ..."
-    print("F matrix before column reorder")
-    print_matrix(M, m_labels, ["" for i in range(M.shape[0])])
+    _debug_matrix("F matrix before column reorder", M, m_labels, ["" for i in range(M.shape[0])])
     # now reorder the m_label matrix
 
     # the order is w, u_tilt, s, y, x_hat, x, 0, u
@@ -825,23 +831,6 @@ def system_realization(netList: list[list[str]], supress_inconsistenc=False)->Ne
             return 1
         else:
             return 0
-    def sort_for_capacitor_inductor(item1:Element, item2:Element):
-        if isinstance(item1, Inductor) and isinstance(item2, Capacitor):
-            return -1
-        elif isinstance(item1, Capacitor) and isinstance(item2, Inductor):
-            return 1
-        else:
-            
-            if isinstance(item1, Inductor) and isinstance(item2, Inductor):
-                if len(item1.K_factors) > 0 and len(item2.K_factors) > 0 and item1.name in item2.mutual_inductor_names:
-                    return 0
-                else:
-                    if item1.name < item2.name:
-                        return -1
-                    else:
-                        return 1
-            return 0
-
     u_tilt = []
     u = []
     y = []
@@ -853,7 +842,9 @@ def system_realization(netList: list[list[str]], supress_inconsistenc=False)->Ne
     source_list.sort(key=cmp_to_key(sort_for_u))  # current sources first, than voltages source
     meter_list.sort(key = cmp_to_key(sort_for_meter)) # Ammeters, than voltmeters
     switch_list.sort(key=cmp_to_key(sort_for_switch)) # External Switches, then diodes
-    inductor_capacitor_list.sort(key=cmp_to_key(sort_for_capacitor_inductor)) # indocutors, than capacitors
+    # inductors first, then capacitors; by name within each group (a total order,
+    # so the state ordering does not depend on netlist order)
+    inductor_capacitor_list.sort(key=lambda e: (isinstance(e, Capacitor), e.name))
 
     
     for ele in source_list:
@@ -924,14 +915,12 @@ def system_realization(netList: list[list[str]], supress_inconsistenc=False)->Ne
     M, pivots = M.rref()
     # print(pivots)
     # ensure pivots are in consective order
-    for i in range(len(pivots)):
-        if i != pivots[i]:
-            if supress_inconsistenc:
-                print("Warning: inconsistency system detected!")
-            else:
-                raise ValueError("Network inconsistency detect for initial circuit topology")
-    print("reorder M matrix")
-    print_matrix(M, reordered_m_labels, ["" for x in range(M.shape[0])])
+    if any(i != p for i, p in enumerate(pivots)):
+        if supress_inconsistenc:
+            logger.warning("Inconsistent initial topology (pivots not consecutive); continuing because supress_inconsistenc=True")
+        else:
+            raise ValueError("Network inconsistency detect for initial circuit topology")
+    _debug_matrix("Reordered M matrix", M, reordered_m_labels, ["" for x in range(M.shape[0])])
 
     
     net =  NetworkMatrix(

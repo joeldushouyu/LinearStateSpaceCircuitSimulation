@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Switching jump derivation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<style>
+/* VOICE work: a referee's copy of a derivation, calm and exact
+   IDEA the thesis derivation beside a complete re-derivation that can be read top to bottom on its own
+   PICTURE charge in two capacitors before/after the switch under each rule; a spike-vs-bounded sketch at the key step
+   COLOUR white, black, concrete planes, safety yellow only where the thesis goes wrong
+   TYPE Hanken Grotesk throughout, KaTeX for the maths
+   LAYOUT finding + tanks first; then a ledger: step | thesis | corrected (corrected column is the full argument); stacked on phones */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#111111,#ecebe6);--mute:light-dark(#55554f,#a9a8a1);--plane:light-dark(#ececE8,#262624);--rule:light-dark(#d8d8d4,#3a3a37);--warn:#ffe600;--fill:light-dark(#111111,#ecebe6)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;font-weight:700;text-wrap:balance;max-width:22ch}
+h2{font-size:24px;line-height:1.15;letter-spacing:-.01em;margin:0 0 10px;font-weight:700}
+.lede{font-size:18px;max-width:68ch;margin:0 0 8px}
+.src{color:var(--mute);font-size:14px;margin:0;max-width:80ch}
+.tanks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:26px}
+.panel{background:var(--plane);padding:16px 16px 14px;display:flex;flex-direction:column;gap:10px}
+.panel.good{outline:2px solid var(--ink);outline-offset:-2px}
+.panel h3{font-size:15px;margin:0;font-weight:700;line-height:1.25}
+.pair{display:flex;gap:14px;justify-content:center;align-items:flex-end;padding-top:4px}
+.cap{display:flex;flex-direction:column;align-items:center;gap:6px;width:72px}
+.cap .v{font-size:15px;font-weight:700;white-space:nowrap}
+.jar{position:relative;width:46px;height:104px;border:2px solid var(--ink);border-top-width:6px;background:var(--bg)}
+.jar i{position:absolute;left:0;right:0;bottom:0;background:var(--fill)}
+.cap .n{font-size:13px;color:var(--mute);text-align:center;line-height:1.3;white-space:nowrap}
+.panel p{margin:0;font-size:14px}
+.panel .q{font-weight:700;font-size:15px}
+.tag{display:inline-block;font-size:13px;font-weight:700;padding:1px 8px;white-space:nowrap}
+.tag.bad{background:var(--warn);color:#111}
+.tag.good{background:var(--ink);color:var(--bg)}
+.tag.same{border:1px solid var(--rule);color:var(--mute)}
+.tag.cond{border:1px solid var(--ink)}
+.ledger{border-top:2px solid var(--ink)}
+.row{display:grid;grid-template-columns:10em minmax(0,1fr) minmax(0,1.25fr);gap:0 28px;padding:18px 0;border-bottom:1px solid var(--rule)}
+.row.head{padding:10px 0;font-weight:700;font-size:15px;border-bottom:1px solid var(--ink)}
+.row.gap{background:color-mix(in srgb,var(--warn) 22%,var(--bg));box-shadow:0 0 0 100vmax color-mix(in srgb,var(--warn) 22%,var(--bg));clip-path:inset(0 -100vmax)}
+.phase{padding:22px 0 6px;border-bottom:1px solid var(--ink)}
+.phase b{font-size:18px}
+.phase span{display:block;color:var(--mute);font-size:15px}
+.step b{display:block;font-size:16px;line-height:1.25}
+.step span{display:block;color:var(--mute);font-size:14px;margin:2px 0 8px}
+.cell p{margin:0 0 8px}
+.cell p:last-child{margin-bottom:0}
+.cell .note{color:var(--mute);font-size:15px}
+.cell.t{color:color-mix(in srgb,var(--ink) 82%,var(--bg))}
+.katex-display{overflow-x:auto;overflow-y:hidden;padding:2px 0;margin:6px 0 10px}
+.katex{font-size:1.04em}
+.sub{font-weight:700;font-size:14px;margin:14px 0 2px!important}
+.cell .sub:first-child{margin-top:0!important}
+.box{background:var(--plane);padding:10px 14px;margin:10px 0}
+.box p{margin:0 0 6px}
+.spike{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin:10px 0 12px}
+.spike figure{margin:0;background:var(--bg);border:1px solid var(--rule);padding:10px}
+.spike svg{display:block;width:100%;height:auto}
+.spike figcaption{font-size:14px;line-height:1.4;margin-top:6px}
+.after{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+ul{margin:0;padding-left:1.2em}
+li{margin:0 0 6px}
+@media(max-width:900px){.tanks{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){
+.row{grid-template-columns:minmax(0,1fr);gap:10px}
+.row.head{display:none}
+.cell::before{display:block;font-size:13px;font-weight:700;color:var(--mute);margin-bottom:2px}
+.cell.t::before{content:"Your thesis"}
+.cell.c::before{content:"Corrected derivation"}
+.after{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:420px){.pair{gap:6px}.cap{width:64px}.jar{width:38px}.spike{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header class="band">
+<div class="wrap">
+<h1>Your derivation is right between switches. The error is at the switch itself.</h1>
+<p class="lede">The right column re-derives everything from the start and writes out every line of algebra, with the reason for each move. It can be read on its own. The left column shows what the thesis does at the same point.</p>
+<p class="src">The equation numbers follow thesis §4.5–4.6. Your split is kept: \(x_1\) = all independent states, \(x_2\) = all dependent states.</p>
+<div class="tanks" aria-label="Two-capacitor charge-sharing example">
+<div class="panel"><h3>Before the switch closes</h3><div class="pair"><div class="cap"><span class="v">10 V</span><div class="jar"><i style="height:100%"></i></div><span class="n">C1<br>1 µF</span></div><div class="cap"><span class="v">0 V</span><div class="jar"><i style="height:0%"></i></div><span class="n">C2<br>1 µF</span></div></div><p class="q">Charge 10 µC · energy 50 µJ</p><p>The switch will connect C2 in parallel with C1.</p></div>
+<div class="panel"><h3>Thesis rule, matching picks \(x_1=v_1\)</h3><div class="pair"><div class="cap"><span class="v">10 V</span><div class="jar"><i style="height:100%"></i></div><span class="n">C1<br>kept</span></div><div class="cap"><span class="v">10 V</span><div class="jar"><i style="height:100%"></i></div><span class="n">C2<br>overwritten</span></div></div><p class="q">Charge 20 µC <span class="tag bad">created</span></p><p>Energy 100 µJ, more than it started with.</p></div>
+<div class="panel"><h3>Thesis rule, matching picks \(x_1=v_2\)</h3><div class="pair"><div class="cap"><span class="v">0 V</span><div class="jar"><i style="height:0%"></i></div><span class="n">C1<br>overwritten</span></div><div class="cap"><span class="v">0 V</span><div class="jar"><i style="height:0%"></i></div><span class="n">C2<br>kept</span></div></div><p class="q">Charge 0 µC <span class="tag bad">destroyed</span></p><p>This is the choice the code made: 0.49 V one step later.</p></div>
+<div class="panel good"><h3>Corrected rule, either choice</h3><div class="pair"><div class="cap"><span class="v">5 V</span><div class="jar"><i style="height:50%"></i></div><span class="n">C1<br>&nbsp;</span></div><div class="cap"><span class="v">5 V</span><div class="jar"><i style="height:50%"></i></div><span class="n">C2<br>&nbsp;</span></div></div><p class="q">Charge 10 µC <span class="tag good">conserved</span></p><p>Energy 25 µJ; the other 25 µJ is lost in the current spike.</p></div>
+</div>
+</div>
+</header>
+
+<main class="band" style="padding-top:0">
+<div class="wrap">
+<h2>Step by step</h2>
+<p class="src" style="margin-bottom:14px">Every matrix (\(M_f, A, B, E\)) belongs to the <b>new</b> topology α, the one in force after the switch at time \(t_{sw}\). Superscripts: \(x^-\) is the state just before the switch, \(x^+\) the state just after. Two matrices are assumed invertible, exactly as the thesis already assumes: \(A_{22}\) (used in 4.14) and \(S\) (used in 4.17).</p>
+<div class="ledger">
+<div class="row head"><div>Step</div><div>Your thesis</div><div>Corrected derivation (read this column top to bottom)</div></div>
+
+<div class="phase"><b>Part A · The equations after the switch</b><span>Nothing new here. Both derivations start the same way.</span></div>
+
+<div class="row"><div class="step"><b>A1 · The network after the switch</b><span>(4.8), (4.10), (4.11)</span><span class="tag same">Same</span></div>
+<div class="cell t">\[M_f = ME\]\[\begin{bmatrix}M_{f11}&M_{f12}\\0&0\end{bmatrix}\begin{bmatrix}\dot x_1\\\dot x_2\end{bmatrix}=\begin{bmatrix}A_{11}&A_{12}\\A_{21}&A_{22}\end{bmatrix}\begin{bmatrix}x_1\\x_2\end{bmatrix}+\begin{bmatrix}B_1\\B_2\end{bmatrix}u\]</div>
+<div class="cell c"><p>After the switch, row reduction of the network gives</p>\[M_f\,\dot x = A\,x + B\,u,\qquad M_f = ME\]<p>Two facts about this equation will be used later:</p><p><b>Fact (i).</b> \(E\) is the diagonal matrix of capacitances and inductances, so \(E\,x\) is the list of charges \(Cv\) and flux linkages \(Li\). \(M_f = ME\) only adds and subtracts those. So each row of \(M_f\,x\) is a sum of charges or a sum of flux linkages.</p><p><b>Fact (ii).</b> The right-hand side \(Ax+Bu\) contains only states and inputs. The switch, diode and meter currents and voltages were eliminated by the row reduction, so they do not appear anywhere in it.</p><p>Some rows of \(M_f\) are zero. Order the states so those rows come last, and split \(x=(x_1,x_2)\) as you did:</p>\[\begin{bmatrix}M_{f11}&M_{f12}\\0&0\end{bmatrix}\begin{bmatrix}\dot x_1\\\dot x_2\end{bmatrix}=\begin{bmatrix}A_{11}&A_{12}\\A_{21}&A_{22}\end{bmatrix}\begin{bmatrix}x_1\\x_2\end{bmatrix}+\begin{bmatrix}B_1\\B_2\end{bmatrix}u\]</div></div>
+
+<div class="row"><div class="step"><b>A2 · Dynamic rows and constraint rows</b><span>(4.12), (4.13)</span><span class="tag same">Same</span></div>
+<div class="cell t">\[M_{f11}\dot x_1+M_{f12}\dot x_2=A_{11}x_1+A_{12}x_2+B_1u\]\[0=A_{21}x_1+A_{22}x_2+B_2u\]</div>
+<div class="cell c"><p>Multiply out the block matrices. The top block row gives</p>\[\text{(D)}\quad M_{f11}\dot x_1+M_{f12}\dot x_2=A_{11}x_1+A_{12}x_2+B_1u\]<p>The bottom block row has zeros on the left, so</p>\[\text{(C)}\quad 0=A_{21}x_1+A_{22}x_2+B_2u\]<p>Both hold at every moment <b>after</b> the switch, \(t\gt t_{sw}\). (D) says how the state moves. (C) has no derivative in it, so it does not say how the state moves; it says where the state is allowed to be.</p></div></div>
+
+<div class="phase"><b>Part B · Crossing the switch instant</b><span>The thesis has no step here. This is where the two derivations split.</span></div>
+
+<div class="row"><div class="step"><b>B1 · The state that arrives</b><span>not considered</span><span class="tag cond">Missing</span></div>
+<div class="cell t"><p>The thesis does not distinguish \(x^-\) from \(x^+\). The state from the previous step is used directly in the new topology's equations.</p></div>
+<div class="cell c"><p>The state just before the switch, \(x^-=(x_1^-,x_2^-)\), was produced by the <b>old</b> topology. It satisfied the old constraint rows, not the new (C). Put it into the left side of (C) and call the result \(r\):</p>\[r = A_{21}x_1^- + A_{22}x_2^- + B_2u\]<p>\(r\) is how far \(x^-\) is from being allowed in the new topology.</p><p>If \(r=0\), \(x^-\) already satisfies (C) and nothing needs to change.</p><p>If \(r\neq0\), the state cannot stay where it is, so it must <b>jump</b> at \(t_{sw}\). Write the jump as</p>\[x^+ = x^- + \Delta x,\qquad \text{i.e.}\quad x_1^+ = x_1^- + \Delta x_1,\quad x_2^+ = x_2^- + \Delta x_2\]<p>\(\Delta x\) has \(n = n_1+n_2\) unknown entries, so we need \(n\) equations. B2 gives \(n_2\) of them, B3 gives the other \(n_1\).</p></div></div>
+
+<div class="row"><div class="step"><b>B2 · First \(n_2\) equations: land on the constraint</b><span>(4.14), used differently</span><span class="tag cond">Partly</span></div>
+<div class="cell t">\[x_2=-A_{22}^{-1}\left(A_{21}x_1+B_2u\right)\]<p class="note">The thesis uses this to define \(x_2\) from whatever \(x_1\) is, so \(x_2\) absorbs the whole jump.</p></div>
+<div class="cell c"><p class="sub">1. The state after the jump must satisfy (C)</p>\[A_{21}x_1^+ + A_{22}x_2^+ + B_2u = 0\]<p class="sub">2. Replace \(x^+\) by \(x^-+\Delta x\)</p>\[A_{21}\left(x_1^-+\Delta x_1\right) + A_{22}\left(x_2^-+\Delta x_2\right) + B_2u = 0\]<p class="sub">3. Multiply out the brackets</p>\[A_{21}x_1^- + A_{21}\Delta x_1 + A_{22}x_2^- + A_{22}\Delta x_2 + B_2u = 0\]<p class="sub">4. Gather the terms that only involve \(x^-\) and \(u\)</p>\[\underbrace{\left(A_{21}x_1^- + A_{22}x_2^- + B_2u\right)}_{=\,r\ \text{(B1)}} + A_{21}\Delta x_1 + A_{22}\Delta x_2 = 0\]\[r + A_{21}\Delta x_1 + A_{22}\Delta x_2 = 0\]<p class="sub">5. Move everything except \(A_{22}\Delta x_2\) to the right</p>\[A_{22}\Delta x_2 = -A_{21}\Delta x_1 - r\]<p class="sub">6. Multiply both sides on the left by \(A_{22}^{-1}\)</p>\[\Delta x_2 = -A_{22}^{-1}\left(A_{21}\Delta x_1 + r\right)\qquad\text{(B2)}\]<p>These are \(n_2\) equations. They give \(\Delta x_2\) once \(\Delta x_1\) is known, but say nothing about \(\Delta x_1\) itself. We need \(n_1\) more equations.</p></div></div>
+
+<div class="row gap"><div class="step"><b>B3 · Remaining \(n_1\) equations: what is conserved</b><span>assumed in (4.23)</span><span class="tag bad">The error</span></div>
+<div class="cell t"><p>Assumed, never derived:</p>\[\Delta x_1 = 0\]<p class="note">This is what \(A_{dep}\) does: keep \(x_1\), let \(x_2\) take the whole jump. It is what you get by integrating the reduced ODE (4.16) across \(t_{sw}\). But (4.16) is built from (4.15), the derivative of the constraint, and the constraint is violated just before the switch (\(r\neq0\)). So (4.16) does not hold across the switch.</p></div>
+<div class="cell c"><p>The only equations that describe motion are the dynamic rows (D). Use them across the switch.</p><p class="sub">1. Let the switch act over a short window \([t_{sw},\,t_{sw}+\varepsilon]\) and integrate (D) over it</p>\[\int_{t_{sw}}^{t_{sw}+\varepsilon}\!\left(M_{f11}\dot x_1+M_{f12}\dot x_2\right)dt = \int_{t_{sw}}^{t_{sw}+\varepsilon}\!\left(A_{11}x_1+A_{12}x_2+B_1u\right)dt\]<p class="sub">2. Left side: \(M_{f11}, M_{f12}\) are constant, so take them out and integrate the derivatives</p>\[\int_{t_{sw}}^{t_{sw}+\varepsilon}\!M_{f11}\dot x_1\,dt = M_{f11}\big(x_1(t_{sw}+\varepsilon)-x_1(t_{sw})\big)\ \to\ M_{f11}\left(x_1^+-x_1^-\right) = M_{f11}\Delta x_1\]<p>and in the same way for the \(x_2\) term. So the left side becomes</p>\[M_{f11}\Delta x_1 + M_{f12}\Delta x_2\]<p class="sub">3. Right side: bounded integrand over a vanishing window</p>
+<div class="spike">
+<figure><svg viewBox="0 0 200 110" aria-hidden="true"><line x1="10" y1="100" x2="195" y2="100" stroke="currentColor" stroke-width="1.5"/><line x1="10" y1="100" x2="10" y2="5" stroke="currentColor" stroke-width="1.5"/><path d="M10 92 L92 92 L96 8 L104 8 L108 92 L195 92" fill="none" stroke="currentColor" stroke-width="2"/><rect x="92" y="8" width="16" height="92" fill="currentColor" opacity=".22"/><line x1="92" y1="104" x2="108" y2="104" stroke="currentColor" stroke-width="1.5"/></svg><figcaption><b>Left side.</b> \(\dot x\) is a spike: height about \(\Delta x/\varepsilon\), width \(\varepsilon\). Its area stays \(\Delta x\) however small \(\varepsilon\) gets.</figcaption></figure>
+<figure><svg viewBox="0 0 200 110" aria-hidden="true"><line x1="10" y1="100" x2="195" y2="100" stroke="currentColor" stroke-width="1.5"/><line x1="10" y1="100" x2="10" y2="5" stroke="currentColor" stroke-width="1.5"/><line x1="10" y1="40" x2="195" y2="40" stroke="currentColor" stroke-width="1" stroke-dasharray="4 4" opacity=".6"/><path d="M10 78 C50 70 80 62 96 60 C112 58 150 66 195 72" fill="none" stroke="currentColor" stroke-width="2"/><rect x="92" y="60" width="16" height="40" fill="currentColor" opacity=".22"/><line x1="92" y1="104" x2="108" y2="104" stroke="currentColor" stroke-width="1.5"/></svg><figcaption><b>Right side.</b> \(Ax+Bu\) stays below some bound \(F\) (dashed line), because states and inputs are finite (fact ii). Its area is at most \(F\varepsilon\), which goes to 0.</figcaption></figure>
+</div>
+<p>By fact (ii) the integrand contains only states and inputs. They may step, but they stay finite, so there is a bound \(F\) with \(|A_{11}x_1+A_{12}x_2+B_1u|\le F\) on the window. Then</p>\[\left|\int_{t_{sw}}^{t_{sw}+\varepsilon}\!\left(A_{11}x_1+A_{12}x_2+B_1u\right)dt\right| \le F\,\varepsilon \ \xrightarrow{\ \varepsilon\to0\ }\ 0\]<p class="sub">4. Put the two sides together</p>\[M_{f11}\Delta x_1 + M_{f12}\Delta x_2 = 0\qquad\text{(B3)}\]<p>These are the missing \(n_1\) equations. Written as \(M_{f11}x_1^+ + M_{f12}x_2^+ = M_{f11}x_1^- + M_{f12}x_2^-\), and using fact (i), they say: the charges and flux linkages in the top rows of \(M_f x\) are the same just after the switch as just before. The switch current, which is the spike, was eliminated from these rows, so it can move charge between states but cannot create or destroy it.</p></div></div>
+
+<div class="row"><div class="step"><b>B4 · Solve for \(\Delta x_1\)</b><span>no counterpart</span><span class="tag good">New</span></div>
+<div class="cell t">\[\Delta x_1 = 0\]<p class="note">Nothing is solved: \(x_1\) is simply held.</p></div>
+<div class="cell c"><p class="sub">1. Start from B3</p>\[M_{f11}\Delta x_1 + M_{f12}\Delta x_2 = 0\]<p class="sub">2. Replace \(\Delta x_2\) by its formula from B2</p>\[M_{f11}\Delta x_1 + M_{f12}\left(-A_{22}^{-1}\left(A_{21}\Delta x_1 + r\right)\right) = 0\]<p class="sub">3. Multiply out the bracket</p>\[M_{f11}\Delta x_1 - M_{f12}A_{22}^{-1}A_{21}\Delta x_1 - M_{f12}A_{22}^{-1}r = 0\]<p class="sub">4. Move the term without \(\Delta x_1\) to the right</p>\[M_{f11}\Delta x_1 - M_{f12}A_{22}^{-1}A_{21}\Delta x_1 = M_{f12}A_{22}^{-1}r\]<p class="sub">5. Factor \(\Delta x_1\) out on the right of both terms</p>\[\underbrace{\left(M_{f11}-M_{f12}A_{22}^{-1}A_{21}\right)}_{=\,S}\,\Delta x_1 = M_{f12}A_{22}^{-1}r\]<p>\(S\) is the same matrix that multiplies \(\dot x_1\) in your reduced ODE (4.16), and that you already invert in (4.17).</p><p class="sub">6. Multiply both sides on the left by \(S^{-1}\)</p>\[\Delta x_1 = S^{-1}M_{f12}A_{22}^{-1}\,r\qquad\text{(B4)}\]<p class="sub">7. When is your assumption right?</p><p>\(\Delta x_1 = 0\) needs \(M_{f12}A_{22}^{-1}r = 0\). Whenever a jump happens (\(r\neq0\)) that means, in practice, \(M_{f12}=0\): the states you keep (\(x_1\)) and the states you overwrite (\(x_2\)) never appear in the same charge or flux row. Capacitors that end up in parallel, inductors that end up in series, and coupled windings all have \(M_{f12}\neq0\).</p></div></div>
+
+<div class="row"><div class="step"><b>B5 · The state after the jump</b><span>(4.19), (4.14)</span><span class="tag good">New</span></div>
+<div class="cell t">\[x_1^+ = x_1^-\]\[x_2^+ = -A_{22}^{-1}A_{21}x_1^-\]<p class="note">The \(B_2u\) term of (4.14) is also dropped, which is finding 4 in the review.</p></div>
+<div class="cell c"><p>We have \(\Delta x_1\) (B4) and \(\Delta x_2\) (B2), so \(x^+ = x^- + \Delta x\) is known. The steps below only tidy it into a form without \(r\).</p><p class="sub">1. Add the jump to the old value</p>\[x_1^+ = x_1^- + \Delta x_1 = x_1^- + S^{-1}M_{f12}A_{22}^{-1}\,r\]<p class="sub">2. Replace \(r\) by its definition from B1</p>\[x_1^+ = x_1^- + S^{-1}M_{f12}A_{22}^{-1}\left(A_{21}x_1^- + A_{22}x_2^- + B_2u\right)\]<p class="sub">3. Multiply out the bracket. In the middle term \(A_{22}^{-1}A_{22}=I\)</p>\[x_1^+ = x_1^- + S^{-1}M_{f12}A_{22}^{-1}A_{21}x_1^- + S^{-1}M_{f12}\,x_2^- + S^{-1}M_{f12}A_{22}^{-1}B_2u\]<p class="sub">4. The two \(x_1^-\) terms: factor out \(x_1^-\)</p><p>The first two terms both end in \(x_1^-\). Taking it out on the right leaves the identity \(I\) from the lone \(x_1^-\):</p>\[x_1^- + S^{-1}M_{f12}A_{22}^{-1}A_{21}x_1^- = \left(I + S^{-1}M_{f12}A_{22}^{-1}A_{21}\right)x_1^-\]<p class="sub">5. Simplify \(I + S^{-1}M_{f12}A_{22}^{-1}A_{21}\)</p><p>Write \(I\) as \(S^{-1}S\), so both terms start with \(S^{-1}\), and take \(S^{-1}\) out on the left:</p>\[I + S^{-1}M_{f12}A_{22}^{-1}A_{21} = S^{-1}S + S^{-1}M_{f12}A_{22}^{-1}A_{21} = S^{-1}\left(S + M_{f12}A_{22}^{-1}A_{21}\right)\]<p>Now put in \(S = M_{f11}-M_{f12}A_{22}^{-1}A_{21}\) from B4. The two \(M_{f12}A_{22}^{-1}A_{21}\) terms cancel:</p>\[S + M_{f12}A_{22}^{-1}A_{21} = M_{f11} - M_{f12}A_{22}^{-1}A_{21} + M_{f12}A_{22}^{-1}A_{21} = M_{f11}\]\[\Rightarrow\quad I + S^{-1}M_{f12}A_{22}^{-1}A_{21} = S^{-1}M_{f11}\]<p class="sub">6. Put this back into step 3</p>\[x_1^+ = S^{-1}M_{f11}\,x_1^- + S^{-1}M_{f12}\,x_2^- + S^{-1}M_{f12}A_{22}^{-1}B_2u\]\[x_1^+ = S^{-1}\left(M_{f11}x_1^- + M_{f12}x_2^- + M_{f12}A_{22}^{-1}B_2u\right)\qquad\text{(B5a)}\]<p class="sub">7. \(x_2^+\) from the constraint</p><p>\(x^+\) satisfies (C) by construction (B2, step 1), so solve (C) for \(x_2^+\) the same way as B2 steps 5–6:</p>\[x_2^+ = -A_{22}^{-1}\left(A_{21}x_1^+ + B_2u\right)\qquad\text{(B5b)}\]
+<div class="box"><p><b>Shorter route to the same result.</b> B3 says \(M_{f11}x_1^+ + M_{f12}x_2^+ = M_{f11}x_1^- + M_{f12}x_2^-\). Replace \(x_2^+\) by (B5b):</p>\[M_{f11}x_1^+ - M_{f12}A_{22}^{-1}A_{21}x_1^+ - M_{f12}A_{22}^{-1}B_2u = M_{f11}x_1^- + M_{f12}x_2^-\]<p>Factor \(x_1^+\) on the left; that factor is \(S\). Move the \(u\) term to the right:</p>\[S\,x_1^+ = M_{f11}x_1^- + M_{f12}x_2^- + M_{f12}A_{22}^{-1}B_2u\]<p>Multiplying by \(S^{-1}\) gives (B5a). So (B5a) just says: <b>the conserved quantity after equals the conserved quantity before</b>, with \(x_2^+\) eliminated using the constraint.</p></div></div></div>
+
+<div class="row"><div class="step"><b>B6 · The jump as matrices</b><span>(4.19) \(A_{dep}\)</span><span class="tag good">Replaces \(A_{dep}\)</span></div>
+<div class="cell t">\[x^+ = A_{dep}\,x^-,\quad A_{dep}=\begin{bmatrix}I&0\\-A_{22}^{-1}A_{21}&0\end{bmatrix}\]</div>
+<div class="cell c"><p class="sub">1. Read the coefficients of \(x_1^-\), \(x_2^-\), \(u\) off (B5a)</p>\[x_1^+ = \underbrace{S^{-1}M_{f11}}_{J_{11}}x_1^- + \underbrace{S^{-1}M_{f12}}_{J_{12}}x_2^- + \underbrace{S^{-1}M_{f12}A_{22}^{-1}B_2}_{K_1}u\]<p class="sub">2. Put (B5a) into (B5b) and multiply out</p>\[\begin{aligned}x_2^+ &= -A_{22}^{-1}A_{21}x_1^+ - A_{22}^{-1}B_2u\\&= -A_{22}^{-1}A_{21}\left(J_{11}x_1^- + J_{12}x_2^- + K_1u\right) - A_{22}^{-1}B_2u\\&= \underbrace{\left(-A_{22}^{-1}A_{21}J_{11}\right)}_{J_{21}}x_1^- + \underbrace{\left(-A_{22}^{-1}A_{21}J_{12}\right)}_{J_{22}}x_2^- + \underbrace{\left(-A_{22}^{-1}A_{21}K_1 - A_{22}^{-1}B_2\right)}_{K_2}u\end{aligned}\]<p class="sub">3. Stack the two block rows</p>\[x^+ = J\,x^- + K\,u,\qquad J=\begin{bmatrix}J_{11}&J_{12}\\J_{21}&J_{22}\end{bmatrix},\quad K=\begin{bmatrix}K_1\\K_2\end{bmatrix}\]<p>\(J\) and \(K\) depend only on topology α, so they can be precomputed and cached like \(A_d, B_d\).</p><p class="sub">4. Check against \(A_{dep}\)</p><p>Set \(M_{f12}=0\). Then \(S = M_{f11}\), so \(J_{11}=M_{f11}^{-1}M_{f11}=I\), \(J_{12}=0\), \(J_{21}=-A_{22}^{-1}A_{21}\), \(J_{22}=0\):</p>\[J=\begin{bmatrix}I&0\\-A_{22}^{-1}A_{21}&0\end{bmatrix}=A_{dep},\qquad K=\begin{bmatrix}0\\-A_{22}^{-1}B_2\end{bmatrix}\]<p>So your \(A_{dep}\) is the special case \(M_{f12}=0\), with the \(B_2u\) term (\(K\)) added back.</p></div></div>
+
+<div class="phase"><b>Part C · Moving until the next switch</b><span>After the jump the state satisfies (C), so from here on the thesis steps are valid.</span></div>
+
+<div class="row"><div class="step"><b>C1 · Stay on the constraint</b><span>(4.15)</span><span class="tag same">Same, now justified</span></div>
+<div class="cell t">\[\dot x_2=-A_{22}^{-1}\left(A_{21}\dot x_1+B_2\dot u\right)\approx -A_{22}^{-1}A_{21}\dot x_1\]</div>
+<div class="cell c"><p class="sub">1. From \(x^+\) onward, (C) holds at every moment</p>\[A_{21}x_1(t)+A_{22}x_2(t)+B_2u(t)=0\quad\text{for all } t\gt t_{sw}\]<p class="sub">2. Something that is zero at every moment has zero derivative, so differentiate</p>\[A_{21}\dot x_1+A_{22}\dot x_2+B_2\dot u=0\]<p class="sub">3. Solve for \(\dot x_2\) as in B2 steps 5–6</p>\[\dot x_2=-A_{22}^{-1}\left(A_{21}\dot x_1+B_2\dot u\right)\approx -A_{22}^{-1}A_{21}\dot x_1\]<p class="note">The \(\approx\) drops \(\dot u\), as the thesis does (inputs held constant over a step). Step 1 needs (C) to hold on both sides of the moment you differentiate at. At \(t_{sw}\) itself it does not (\(r\neq0\) just before), which is why C1 cannot be used to cross the switch.</p></div></div>
+
+<div class="row"><div class="step"><b>C2 · Reduced ODE</b><span>(4.16)–(4.19)</span><span class="tag same">Same</span></div>
+<div class="cell t">\[S\,\dot x_1=(A_{11}-A_{12}A_{22}^{-1}A_{21})x_1+(B_1-A_{12}A_{22}^{-1}B_2)u\]\[\begin{bmatrix}\dot x_1\\\dot x_2\end{bmatrix}=A_{new}x+B_{new}u\]</div>
+<div class="cell c"><p class="sub">1. Left side of (D): replace \(\dot x_2\) using C1</p>\[M_{f11}\dot x_1+M_{f12}\left(-A_{22}^{-1}A_{21}\dot x_1\right)=\left(M_{f11}-M_{f12}A_{22}^{-1}A_{21}\right)\dot x_1=S\,\dot x_1\]<p class="sub">2. Right side of (D): replace \(x_2\) using (C), \(x_2=-A_{22}^{-1}(A_{21}x_1+B_2u)\)</p>\[\begin{aligned}A_{11}x_1+A_{12}x_2+B_1u&=A_{11}x_1-A_{12}A_{22}^{-1}A_{21}x_1-A_{12}A_{22}^{-1}B_2u+B_1u\\&=(A_{11}-A_{12}A_{22}^{-1}A_{21})x_1+(B_1-A_{12}A_{22}^{-1}B_2)u\end{aligned}\]<p class="sub">3. Equate the two sides and multiply by \(S^{-1}\)</p>\[\dot x_1=S^{-1}(A_{11}-A_{12}A_{22}^{-1}A_{21})x_1+S^{-1}(B_1-A_{12}A_{22}^{-1}B_2)u\]<p>Together with C1 for \(\dot x_2\), this is \(\dot x = A_{new}\,x + B_{new}\,u\), with \(A_{new}\) and \(B_{new}\) as in (4.19).</p></div></div>
+
+<div class="row"><div class="step"><b>C3 · One time step</b><span>(4.22), (4.23)</span><span class="tag good">Replaces (4.23)</span></div>
+<div class="cell t">\[x_{k+1}=A_d\,A_{dep}\,x_k+B_d\,A_{dep}\,u_k\]<p class="note">\(A_{dep}u_k\) does not fit dimensionally (\(A_{dep}\) is \(n\times n\)). The code computes \(A_{dep}(A_dx_k+B_du_k)\).</p></div>
+<div class="cell c"><p class="sub">1. Jump (B6), giving a state that satisfies (C)</p>\[x_k^+ = J\,x_k + K\,u_k\]<p class="sub">2. Move over \(\Delta t\) with the discretised C2</p>\[x_{k+1} = A_d\,x_k^+ + B_d\,u_k\]<p class="sub">3. Substitute step 1 into step 2 and collect terms</p>\[x_{k+1}=A_d\left(J x_k+K u_k\right)+B_d u_k=(A_dJ)\,x_k+(A_dK+B_d)\,u_k\]<p class="sub">4. Applying \(J\) on a step with no switch is harmless</p><p>Without a switch, \(x_k\) already satisfies (C), so \(r=0\). Then B4 gives \(\Delta x_1=S^{-1}M_{f12}A_{22}^{-1}\cdot0=0\) and B2 gives \(\Delta x_2=-A_{22}^{-1}(0+0)=0\). The state passes through unchanged. \(A_dJ\) and \(A_dK+B_d\) have the same shapes the code already caches per topology.</p></div></div>
+
+<div class="phase"><b>Part D · Check</b><span>The two capacitors from the picture.</span></div>
+
+<div class="row"><div class="step"><b>D1 · Two capacitors</b><span>C1 at 10 V, C2 at 0 V, switch connects them</span><span class="tag good">Verified</span></div>
+<div class="cell t"><p>After closing: \(v_1=v_2\).</p><p>Matching picks \(x_1=v_1\): \(v_1^+=v_2^+=10\) V.<br>Matching picks \(x_1=v_2\): \(v_1^+=v_2^+=0\) V.</p><p class="note">Two answers for one circuit, set by an arbitrary matching.</p></div>
+<div class="cell c"><p>A1: (D) is KCL at the joined node, \(C_1\dot v_1 + C_2\dot v_2 = \tfrac{V_{in}-v_1}{R_1} - \tfrac{v_2}{R_2}\). The switch current cancels in this sum. (C) is \(0 = v_1 - v_2\).</p><p>So \(M_{f11}=C_1,\ M_{f12}=C_2,\ A_{21}=1,\ A_{22}=-1,\ B_2=0\), and \(S = C_1 - C_2\cdot(-1)^{-1}\cdot 1 = C_1 + C_2\).</p><p>(B5a) and (B5b):</p>\[v_1^+=\frac{C_1\cdot 10+C_2\cdot 0}{C_1+C_2}=5\ \text{V},\qquad v_2^+=-(-1)^{-1}(1\cdot v_1^+)=v_1^+=5\ \text{V}\]<p class="note">With \(x_1=v_2\) instead, \(M_{f11}=C_2,\ M_{f12}=C_1\), and (B5a) gives \(\tfrac{C_2\cdot 0+C_1\cdot 10}{C_1+C_2}\): the same 5 V.</p></div></div>
+</div>
+</div>
+</main>
+
+<section class="band" style="background:var(--plane)">
+<div class="wrap after">
+<div><h2>What changes, and what stays</h2>
+<ul>
+<li>Your split stays: \(x_1\) = all independent states, \(x_2\) = all dependent states.</li>
+<li>Parts A and C are your derivation, unchanged. The only new material is Part B: the jump, derived from the constraint (B2) plus conservation (B3).</li>
+<li>The split is not unique; the Hungarian matching picks one of several. With the corrected jump every valid split gives the same answer. With \(A_{dep}\) it does not.</li>
+</ul></div>
+<div><h2>How it was checked</h2>
+<ul>
+<li>The B5 formula matches a direct solve of "conserve \(M_f x\), enforce (C)" to \(10^{-15}\) on random matrices.</li>
+<li>In the half-bridge LLC run, 676 of 1,635 topology changes differ by more than 0.5 A between the two rules. In 12 of them the thesis rule raises stored energy (worst case 290 → 396 mJ). The corrected rule gives 281 mJ.</li>
+<li>The argument assumes the states stay finite: they may step but not spike. That holds for index-1 networks, the ones the method already requires.</li>
+</ul></div>
+</div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script>
+{
+  const go = () => {
+    try {
+      renderMathInElement(document.body, {
+        delimiters: [{left: "\\[", right: "\\]", display: true}, {left: "\\(", right: "\\)", display: false}],
+        throwOnError: false
+      });
+    } catch (e) { /* maths stays readable as TeX source */ }
+  };
+  if (window.renderMathInElement) go(); else window.addEventListener("load", go);
+}
+</script>
+</body>
+</html>

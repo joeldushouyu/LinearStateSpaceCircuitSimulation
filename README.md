@@ -14,8 +14,30 @@ curl -sSL https://install.python-poetry.org | python3 -  # or other methods of y
 ```bash
 git submodule update --init --recursive
 ```
-3. Run main.py  for pure python simulation
-    There are few avaible circut-netlist in the main.py. By default, it will run a half-bridge-llc converter with a oversampling factor of x20.
+3. Run the pure Python simulation. The netlists are in `circuits.py`; `main.py` is the command line:
+```bash
+python main.py half_bridge_llc                      # x20, writes csv_data/half_bridge_llc_x20.csv
+python main.py half_bridge_llc --oversample 40 --plot
+python main.py half_bridge_llc --h5 Metadata_half_bridge_llc_0.004.h5   # matrices for the C++/NPU code
+python main.py --help
+```
+   From Python: `Simulation.run_simulation(netlist, end_time, iteration_frequency)` returns the
+   simulation module; `.output_dataframe()` has the outputs.
+4. Run the tests (`pip install pytest` if needed):
+```bash
+python -m pytest -q tests
+```
+   After editing `pyproject.toml` dependencies, run `poetry lock` to refresh `poetry.lock`.
+
+### Method notes
+* At every topology change the state is reset with `x+ = J x- + K u`, which keeps charge and
+  flux linkage (thesis §4.6; source in `thesis/`, build with `make` or Docker TeX Live). `J`, `K` are folded into the precomputed matrices, so the
+  `.h5` layout read by the C++/NPU code is unchanged.
+* The default discretisation is the exact zero-order hold (`--method zoh`). Netlists with
+  undamped high-frequency parasitics (the full-bridge LLC) need a damping method; each circuit in
+  `circuits.py` carries its own choice.
+* `review/` holds the review of the original code and the scripts that reproduce its findings
+  (they were written against commit 552fa41 and use its API).
 
 
 ## For running the npu code
