@@ -40,6 +40,18 @@ python -m pytest -q tests
   (they were written against commit 552fa41 and use its API).
 
 
+## Browser gallery
+`web/` is a static page that simulates the example circuits in the browser from the same
+precomputed matrices (schematic, scope, the matrices of the active topology, PLECS overlay for the
+LLC). It is deployed to GitHub Pages by `.github/workflows/pages.yml`. To regenerate the data
+and run it locally:
+```bash
+python web/export_examples.py                # writes web/data/*.json and web/test/*.ref.json
+python -m http.server 8765 --directory web   # then open http://localhost:8765/?check
+```
+`?check` compares the JavaScript step with the Python outputs (expect ~1e-15).
+
+
 ## For running the npu code
 Tested on a Ryzen AI Max (Strix Halo, `npu2`) with the in-kernel `amdxdna` driver, XRT 2.27 and
 mlir-aie 1.4.6.dev25 (commit 1a66f9f, Peano compiler, no Vitis needed).
