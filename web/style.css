@@ -19,6 +19,8 @@ a{color:inherit}
 .wrap{max-width:1400px;margin:0 auto}
 .top{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:12px 40px;align-items:end;padding-bottom:16px}
 .lead{margin:12px 0 0;max-width:62ch;color:var(--ink)}
+.draw{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:16px 0 0;font-size:14px;color:var(--mute)}
+.draw .btn{text-decoration:none;display:inline-flex;align-items:center}
 .tabs{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .tabs button{font:500 15px Inter,sans-serif;padding:10px 16px;min-height:44px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
 .tabs button:hover{border-color:var(--ink)}
