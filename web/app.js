@@ -61,15 +61,17 @@ function refreshColours() {
   }
 }
 
-function load(id) {
-  cache[id] ??= fetch(`data/${id}.json`).then((r) => {
-    if (!r.ok) throw new Error(`data/${id}.json: ${r.status}`);
+// An example's data; with n, the same example at n steps per switching period.
+function load(id, n) {
+  const file = n ? `data/${id}.x${n}.json` : `data/${id}.json`;
+  cache[file] ??= fetch(file).then((r) => {
+    if (!r.ok) throw new Error(`${file}: ${r.status}`);
     return r.json();
-  }).catch((err) => { delete cache[id]; throw err; });
-  return cache[id];
+  }).catch((err) => { delete cache[file]; throw err; });
+  return cache[file];
 }
 
-// Link parameters, e.g. ?zoom=0,60e-6&speed=slow&compare=1&t=20e-6&play=0&method=trapezoid#charge_sharing
+// Link parameters, e.g. ?zoom=0,60e-6&speed=slow&compare=1&t=20e-6&play=0&method=trapezoid&steps=80#charge_sharing
 function linkParams() {
   const q = new URLSearchParams(location.search);
   const zoom = q.get('zoom')?.split(',').map(Number);
@@ -80,6 +82,7 @@ function linkParams() {
     t: q.has('t') ? +q.get('t') : null,
     play: q.has('play') ? q.get('play') !== '0' : null,
     method: q.get('method'),
+    steps: q.has('steps') ? +q.get('steps') : null,
   };
 }
 
@@ -139,6 +142,11 @@ async function select(id) {
   if (token !== selectToken) return;   // another tab was chosen meanwhile
   const link = firstLoad ? linkParams() : {};
   firstLoad = false;
+  if (link.steps && link.steps !== data.oversample && data.oversamples?.includes(link.steps)) {
+    const other = await load(id, link.steps).catch(() => null);
+    if (token !== selectToken) return;
+    if (other) data = { ...other, plecs: other.plecs ?? data.plecs };
+  }
   show(ex, data, SCHEMATICS[id], link);
   history.replaceState(null, '', location.search + `#${id}`);   // tab clicks drop the search (see boot)
 }
@@ -170,7 +178,7 @@ function show(ex, data, sch, link = {}) {
   S = {
     ex, data, method, model: prepare(data, method), traces: traces(ex, data),
     shown: new Set(ex.show),
-    params: { duty: {}, fsw: null, srcScale: 1 },
+    params: link.params ? structuredClone(link.params) : { duty: {}, fsw: null, srcScale: 1 },
     showNaive: link.compare ?? !!ex.compare, showPlecs: !!ex.plecs,
     playing: link.play ?? !reduceMotion, k: 0,
     win: [0, data.steps], pinned: null, panelKey: null, lastEvent: -2, topoCells: null,
@@ -219,12 +227,15 @@ function buildControls() {
   const c = $('controls');
   c.replaceChildren();
   S.sliders = [];
-  const add = (id, label, min, max, step, value, fmt, apply) => {
-    const l = document.createElement('label');
-    l.htmlFor = id;
-    l.textContent = label;
+  const row = (label, id, ...els) => {
+    const l = Object.assign(document.createElement('label'), { htmlFor: id, textContent: label });
     const wrap = document.createElement('div');
     wrap.className = 'slider';
+    wrap.append(...els);
+    c.append(l, wrap);
+  };
+  // a slider from def; starts at value (kept across a change of step), Reset returns to def
+  const add = (id, label, min, max, step, def, value, fmt, apply) => {
     const inp = Object.assign(document.createElement('input'), { type: 'range', id, min, max, step, value });
     const out = document.createElement('output');
     out.htmlFor = id;
@@ -239,44 +250,42 @@ function buildControls() {
     };
     set(+value, false);
     inp.addEventListener('input', () => set(+inp.value, true));
-    wrap.append(out, inp);
-    c.append(l, wrap);
-    S.sliders.push(() => { inp.value = value; set(+value, false); });
+    row(label, id, out, inp);
+    S.sliders.push(() => { inp.value = def; set(+def, false); });
   };
   const { data, ex } = S;
   const methods = methodsOf(data);
   if (methods.length > 1) {
     // the step matrices of every method are precomputed: switching only swaps A_d, B_d
-    const l = Object.assign(document.createElement('label'), { htmlFor: 'method', textContent: 'Method' });
     const sel = Object.assign(document.createElement('select'), { id: 'method', className: 'btn method' });
     for (const m of methods) sel.append(new Option(`${METHOD_NAMES[m] ?? m}${m === data.method ? ' (default)' : ''}`, m, false, m === S.method));
     const choose = (m) => {
       S.method = m;
       sel.value = m;
       S.model = prepare(data, m);
-      if (!EMBED) {
-        const q = new URLSearchParams(location.search);
-        if (m === data.method) q.delete('method'); else q.set('method', m);
-        history.replaceState(null, '', `${q.size ? `?${q}` : location.pathname}${location.hash}`);
-      }
+      setLinkParam('method', m === data.method ? null : m);
     };
     sel.addEventListener('change', () => { choose(sel.value); rerun(); });
-    const wrap = document.createElement('div');
-    wrap.className = 'slider';
-    wrap.append(sel);
-    c.append(l, wrap);
+    row('Method', 'method', sel);
     S.sliders.push(() => choose(data.method));
+  }
+  const steps = stepOptions();
+  if (steps) {
+    const sel = Object.assign(document.createElement('select'), { id: 'steps', className: 'btn' });
+    for (const o of steps.options) sel.append(new Option(o.text, o.value, false, o.value === steps.current));
+    sel.addEventListener('change', () => { sel.disabled = true; steps.choose(sel.value); });
+    row(steps.label, 'steps', sel);
   }
   for (const name of ex.duty || []) {
     const sw = data.switches.find((s) => s.name === name);
-    add(`duty-${name}`, `${name} duty`, 0.05, 0.95, 0.01, sw.duty, (v) => `${Math.round(v * 100)} %`, (v) => {
+    add(`duty-${name}`, `${name} duty`, 0.05, 0.95, 0.01, sw.duty, S.params.duty[name] ?? sw.duty, (v) => `${Math.round(v * 100)} %`, (v) => {
       if (Math.abs(v - sw.duty) < 1e-9) delete S.params.duty[name]; else S.params.duty[name] = v;
       S.schem.setValue(name, `${eng(sw.f, 'Hz')} · ${Math.round(v * 100)}%`);
     });
   }
   if (ex.fsw) {
     const f0 = data.f_sw;
-    add('fsw', 'Switching f', ex.fsw[0], ex.fsw[1], (ex.fsw[1] - ex.fsw[0]) / 200, f0, (v) => `${eng(v, 'Hz')}, ${(data.fs / v).toFixed(1)} steps/period`, (v) => {
+    add('fsw', 'Switching f', ex.fsw[0], ex.fsw[1], (ex.fsw[1] - ex.fsw[0]) / 200, f0, S.params.fsw ?? f0, (v) => `${eng(v, 'Hz')}, ${(data.fs / v).toFixed(1)} steps/period`, (v) => {
       S.params.fsw = v === f0 ? null : v;
       for (const s of data.switches) if (s.kind === 'switch') S.schem.setValue(s.name, `${eng(v, 'Hz')} · ${Math.round(s.duty * 100)}%`);
     });
@@ -285,7 +294,7 @@ function buildControls() {
     // scales every source; with one source the label shows its value
     const one = data.sources.length === 1 ? data.sources[0] : null;
     const text = (src, v) => eng(src.amplitude * v, src.unit) + (src.frequency ? ` ${eng(src.frequency, 'Hz')}` : '');
-    add('src', one ? one.name : 'Sources', ex.src[0], ex.src[1], 0.01, 1, (v) => (one ? text(one, v) : `× ${v.toFixed(2)}`), (v) => {
+    add('src', one ? one.name : 'Sources', ex.src[0], ex.src[1], 0.01, 1, S.params.srcScale, (v) => (one ? text(one, v) : `× ${v.toFixed(2)}`), (v) => {
       S.params.srcScale = v;
       for (const src of data.sources) S.schem.setValue(src.name, text(src, v));
     });
@@ -294,10 +303,67 @@ function buildControls() {
   reset.addEventListener('click', () => { for (const r of S.sliders) r(); rerun(); });
   const note = Object.assign(document.createElement('span'), { className: 'note', textContent: 'Same matrices, new method, switching pattern or input: nothing is re-derived.' });
   note.style.margin = '0';
-  const row = document.createElement('div');
-  row.className = 'row';
-  row.append(reset, note);
-  c.append(document.createElement('span'), row);
+  const buttons = document.createElement('div');
+  buttons.className = 'row';
+  buttons.append(reset, note);
+  c.append(document.createElement('span'), buttons);
+}
+
+// The time-step menu: { label, options: [{ value, text }], current, choose(value) }, or null.
+// Gallery examples load the same example built at another number of steps per
+// switching period (web/data/<id>.x<N>.json); circuits from the editor ask the
+// editor to build them again at the new step.
+function stepOptions() {
+  const { data, ex } = S;
+  const f = data.f_sw, h = 1 / data.fs;
+  const perPeriod = (n) => `${n} steps per period (h = ${eng(1 / (n * f), 's')})${n < MIN_STEPS_PER_PERIOD ? ', coarse' : ''}`;
+  if (data.oversamples) {
+    return {
+      label: 'Time step', current: String(data.oversample),
+      options: data.oversamples.map((n) => ({ value: String(n), text: perPeriod(n) + (n === data.oversample_default ? ' (default)' : '') })),
+      choose: (v) => changeSteps(+v),
+    };
+  }
+  if (!EMBED) return null;
+  const ask = (hNew) => { S.keepParams = true; window.parent.postMessage({ type: 'step', h: hNew }, location.origin); };
+  if (f) {
+    const now = Math.round(data.fs / f * 1000) / 1000;
+    const ns = [...new Set([10, 20, 40, 80, now])].sort((a, b) => a - b);
+    return {
+      label: 'Time step', current: String(now),
+      options: ns.map((n) => ({ value: String(n), text: perPeriod(n) + (n === now ? ' (current)' : '') })),
+      choose: (v) => ask(1 / (+v * f)),
+    };
+  }
+  const hs = [h / 4, h / 2, h, h * 2, h * 4];
+  return {
+    label: 'Time step', current: String(h),
+    options: hs.map((x) => ({ value: String(x), text: `h = ${eng(x, 's')}${x === h ? ' (current)' : ''}` })),
+    choose: (v) => ask(+v),
+  };
+}
+
+// The gallery example at n steps per switching period, keeping the method,
+// slider values, playhead and zoom.
+async function changeSteps(n) {
+  const { ex, data } = S;
+  const base = await load(ex.id);
+  const next = n === base.oversample ? base : await load(ex.id, n).catch(() => null);
+  if (!next) { buildControls(); return; }   // could not load: keep the current step
+  next.plecs ??= base.plecs;
+  const fs = data.fs;
+  show(ex, next, SCHEMATICS[ex.id], {
+    method: S.method, params: S.params, t: S.k / fs, zoom: [S.win[0] / fs, S.win[1] / fs], play: S.playing,
+  });
+  setLinkParam('steps', n === base.oversample ? null : n);
+}
+
+// Sets or removes a ?name=value link parameter (gallery only).
+function setLinkParam(name, value) {
+  if (EMBED) return;
+  const q = new URLSearchParams(location.search);
+  if (value == null) q.delete(name); else q.set(name, value);
+  history.replaceState(null, '', `${q.size ? `?${q}` : location.pathname}${location.hash}`);
 }
 
 function buildChips() {
@@ -371,7 +437,7 @@ function updateNotes() {
       let a = 0, n = 0;
       for (let k = 0; k < S.run.steps; k++) if (k / S.data.fs >= T - 1e-3) { a += S.run.y[i][k]; n++; }
       const ours = a / n, ref = plecsMean('VMout', T - 1e-3, T);
-      const num = (v) => (Math.abs(v) < 1e5 ? v.toFixed(2) : v.toExponential(2));   // a blown-up run stays readable
+      const num = (v) => (!Number.isFinite(v) ? 'diverged' : Math.abs(v) < 1e5 ? v.toFixed(2) : v.toExponential(2));   // a blown-up run stays readable
       if (ref != null) note = `Mean output voltage over the last 1 ms: ${num(ours)} V here, ${ref.toFixed(2)} V in PLECS (${num(((ours - ref) / ref) * 100)} %). ${note}`;
     } else if (!ok) note = `PLECS was run at 100 kHz and 1000 V; reset the values to compare. ${note}`;
   }
@@ -384,19 +450,38 @@ function updateNotes() {
 function updateQuality(spp) {
   const out = [];
   if (spp && spp < MIN_STEPS_PER_PERIOD) {
-    out.push(`Only ${+spp.toFixed(1)} steps per switching period (at least ${MIN_STEPS_PER_PERIOD} recommended). The switching instants snap to a coarse time grid, so ripple, averages and diode timing can be far off.${S.ex.id === 'custom' ? ' Use a smaller time step in the editor\'s Run settings.' : ' Lower the switching frequency for trustworthy results.'}`);
+    out.push(`Only ${+spp.toFixed(1)} steps per switching period (at least ${MIN_STEPS_PER_PERIOD} recommended). The switching instants snap to a coarse time grid, so ripple, averages and diode timing can be far off. For trustworthy results pick more steps per period under Time step${S.ex.fsw ? ', or a lower switching frequency' : ''}.`);
   }
-  let growth = 0, where = null;
+  // A method is unstable at this step where A_d has an eigenvalue above 1 in
+  // magnitude (Python computes the largest, "growth", per topology). How much
+  // that matters depends on how long the run stays in that topology: a mode
+  // growing ×g per step grows ×g^n over a stay of n steps.
+  const t = S.run.topoIdx, longest = new Float64Array(S.model.keys.length);
+  for (let k = 0, run = 0; k < S.run.steps; k++) {
+    run = k && t[k] === t[k - 1] ? run + 1 : 1;
+    longest[t[k]] = Math.max(longest[t[k]], run);
+  }
+  let worst = null;
   S.model.keys.forEach((key, i) => {
     const g = S.data.topologies[key].discrete?.[S.method]?.growth ?? 0;
-    if (S.share[i] > 0 && g > growth) { growth = g; where = key; }
+    if (!longest[i] || g <= 1 + 1e-9) return;
+    const amp = g ** longest[i];
+    if (!worst || amp > worst.amp) worst = { key, g, n: longest[i], amp };
   });
-  if (growth > 1 + 1e-9) {
-    const on = topoLabel(where).map((s) => `${s.name} ${s.on ? 'on' : 'off'}`).join(', ');
-    out.push(`${METHOD_NAMES[S.method] ?? S.method} is unstable at this step: with ${on || 'this topology'}, errors grow ×${growth.toFixed(4)} per step. The results are not trustworthy; pick another method or a smaller step.`);
+  const blownUp = S.run.y.some((y) => !Number.isFinite(y[S.run.steps - 1]));
+  if (worst || blownUp) {
+    const name = METHOD_NAMES[S.method] ?? S.method;
+    const on = worst && topoLabel(worst.key).map((sw) => `${sw.name} ${sw.on ? 'on' : 'off'}`).join(', ');
+    const where = worst ? ` With ${on || 'this topology'}, a mode grows ×${worst.g.toFixed(6)} per step, ×${worst.amp < 1.01 ? worst.amp.toFixed(4) : worst.amp < 1e6 ? worst.amp.toPrecision(3) : worst.amp.toExponential(1)} over the longest stay there (${worst.n} steps).` : '';
+    if (blownUp || worst.amp > 1.1) {
+      out.push(`${name} is unstable at this step.${where} The results are not trustworthy; pick another method or a smaller step.`);
+    } else {
+      out.push({ mild: true, text: `${name} is slightly unstable at this step.${where} The other topologies damp it in this run, so the effect is small; compare with the exact zero-order hold to be sure.` });
+    }
   }
   const box = $('quality');
-  box.replaceChildren(...out.map((text) => Object.assign(document.createElement('p'), { textContent: `⚠ ${text}` })));
+  box.replaceChildren(...out.map((w) => Object.assign(document.createElement('p'), { textContent: `⚠ ${w.text ?? w}` })));
+  box.classList.toggle('mild', out.every((w) => w.mild));
   box.hidden = !out.length;
 }
 
@@ -976,9 +1061,13 @@ function embed() {
   document.documentElement.classList.add('embed');
   const parent = window.parent;
   addEventListener('message', (e) => {
-    if (e.origin !== location.origin || e.source !== parent || e.data?.type !== 'show') return;
+    if (e.origin !== location.origin || e.source !== parent) return;
+    if (e.data?.type === 'step-failed' && S) { buildControls(); return; }   // the editor kept the old step
+    if (e.data?.type !== 'show') return;
     const { title, data, sch } = e.data;
-    show(customExample({ title, data }), data, sch);
+    // the method stays; after a change of step also the sliders and playback
+    const keep = !S ? {} : S.keepParams ? { method: S.method, params: S.params, play: S.playing } : { method: S.method };
+    show(customExample({ title, data }), data, sch, keep);
   });
   // the body's own height (the document's would never shrink below the frame's)
   new ResizeObserver(() => parent.postMessage({ type: 'height', height: document.body.offsetHeight }, location.origin))

@@ -4,7 +4,10 @@ For every example this runs the Python simulator once and writes
 web/data/<id>.json (see circuit_data.page_data, which the circuit editor
 uses too) plus the gallery extras: the comparison reset J0/K0 and the PLECS
 reference.  web/test/<id>.ref.json holds the Python outputs, which
-web/index.html?check compares against.
+web/index.html?check compares against.  The page's "Steps per period" menu
+loads web/data/<id>.x<N>.json: the same example built at N steps per
+switching period (without the PLECS reference, which the page takes from
+<id>.json).
 
     python web/export_examples.py            # from the repository root
 """
@@ -18,7 +21,7 @@ WEB = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(WEB)
 sys.path[:0] = [ROOT, WEB]
 
-from circuit_data import page_data   # noqa: E402
+from circuit_data import build_module, page_data   # noqa: E402
 from circuits import Circuit, boost, buck, half_bridge_llc   # noqa: E402
 from Simulation import run_simulation   # noqa: E402
 
@@ -55,6 +58,10 @@ EXAMPLES = [
 ]
 
 
+# Steps per switching period the page offers besides each example's own.
+OVERSAMPLES = (10, 20, 40, 80)
+
+
 def export(ex_id, c: Circuit, oversample, plecs_csv, plecs_map):
     fs = c.switch_frequency * oversample
     ss = run_simulation(c.netlist, c.end_time, fs, supress_inconsistency=c.supress_inconsistency,
@@ -75,7 +82,9 @@ def export(ex_id, c: Circuit, oversample, plecs_csv, plecs_map):
         t = ref.iloc[:, 0].values
         plecs = {"t0": float(t[0]), "dt": float(t[1] - t[0]), "n": len(t), "cols": cols}
 
-    data = {"id": ex_id, "name": c.name, "oversample": oversample, **data, "plecs": plecs}
+    options = sorted({*OVERSAMPLES, oversample})
+    data = {"id": ex_id, "name": c.name, "oversample": oversample, "oversamples": options,
+            "oversample_default": oversample, **data, "plecs": plecs}
     with open(os.path.join(OUT, "data", f"{ex_id}.json"), "w") as f:
         json.dump(data, f, separators=(",", ":"))
     y = np.asarray(ss.y_output, dtype=np.float64)
@@ -83,6 +92,16 @@ def export(ex_id, c: Circuit, oversample, plecs_csv, plecs_map):
         json.dump({"y": y.tolist()}, f)
     print(f"{ex_id}: {len(data['topologies'])} topologies, n_x={n_x} n_u={n_u} n_y={n_y}, "
           f"{data['steps']} steps, plecs={'yes' if plecs else 'no'}")
+    for n in options:
+        if n == oversample:
+            continue
+        ss_n = build_module(c.netlist, c.switch_frequency * n, c.integration_method,
+                            supress_inconsistency=c.supress_inconsistency)
+        variant = {"id": ex_id, "name": c.name, "oversample": n, "oversamples": options,
+                   "oversample_default": oversample, **page_data(ss_n, c.netlist, c.end_time, c.switch_frequency, naive=True), "plecs": None}
+        with open(os.path.join(OUT, "data", f"{ex_id}.x{n}.json"), "w") as f:
+            json.dump(variant, f, separators=(",", ":"))
+        print(f"  x{n}: {variant['steps']} steps")
 
 
 if __name__ == "__main__":

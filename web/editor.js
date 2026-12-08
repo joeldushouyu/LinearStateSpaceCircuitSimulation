@@ -728,7 +728,17 @@ addEventListener('message', (e) => {
   if (e.origin !== location.origin || e.source !== viewer.contentWindow) return;
   if (e.data?.type === 'ready') viewerReady();
   else if (e.data?.type === 'height') viewer.style.height = `${Math.ceil(e.data.height)}px`;
+  else if (e.data?.type === 'step') changeStep(e.data.h);
 });
+
+// The results' Time step menu: the new step goes into the run settings (Undo
+// takes it back) and the circuit is built again.
+async function changeStep(h) {
+  const tell = () => viewer.contentWindow.postMessage({ type: 'step-failed' }, location.origin);
+  if (!(h > 0 && isFinite(h)) || running) { tell(); return; }
+  change(() => { doc.sim.h = h; });
+  if (!(await run())) tell();
+}
 viewer.src = 'index.html?embed';
 
 function setRunning(on) {
@@ -738,13 +748,14 @@ function setRunning(on) {
   $('run').classList.toggle('primary', !on);
 }
 
+// Builds and shows the circuit; true if the results were updated.
 async function run() {
-  if (running) return;
+  if (running) return false;
   showProblems = true;
   const { lines, problems } = runProblems();
   updateProblems(problems);
   render();
-  if (!lines) { status('Fix the problems in the list first.'); return; }
+  if (!lines) { status('Fix the problems in the list first.'); return false; }
   setRunning(true);
   status(pythonLoading() || 'Building the matrices…');
   const t0 = performance.now();
@@ -754,7 +765,7 @@ async function run() {
     if (data.error) {
       updateProblems([{ level: 'error', text: `The simulator could not build this circuit: ${data.error}`, ids: [] }]);
       status('The simulator reported a problem (see the list).');
-      return;
+      return false;
     }
     await viewerLoaded;
     const first = $('results').hidden;
@@ -764,8 +775,10 @@ async function run() {
     $('stale').hidden = shownJson === JSON.stringify(portable(doc));
     status(`Built ${Object.keys(data.topologies).length} topolog${data.switches.length ? 'ies' : 'y'} in ${((performance.now() - t0) / 1000).toFixed(1)} s; ${data.steps.toLocaleString('en')} steps of ${eng(1 / data.fs, 's')} below.`);
     if (first) $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return true;
   } catch (err) {
     status(err.message === 'Stopped.' ? 'Stopped.' : `Python failed: ${err.message}`);
+    return false;
   } finally {
     setRunning(false);
   }

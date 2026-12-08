@@ -44,8 +44,10 @@ python -m pytest -q tests
 `web/` is a static page that simulates the example circuits in the browser from the same
 precomputed matrices (schematic, scope, the matrices of the active topology, PLECS overlay for the
 LLC). The Method menu switches the integration method: every method's `A_d`, `B_d` are exported
-with the data, and a method that is unstable at the step (or fewer than 20 steps per switching
-period) gets a warning. It is deployed to GitHub Pages by `.github/workflows/pages.yml`. To regenerate the data
+with the data. The Time step menu loads the example built at 10, 20, 40 or 80 steps per switching
+period (`web/data/<id>.x<N>.json`; in the editor's results it builds the circuit again). Fewer than
+20 steps per period get a warning, and so does a method whose step grows a mode (an eigenvalue of
+`A_d` above 1 in a topology the run uses), graded by the growth over the longest stay there. It is deployed to GitHub Pages by `.github/workflows/pages.yml`. To regenerate the data
 and run it locally:
 ```bash
 python web/export_examples.py                # writes web/data/*.json and web/test/*.ref.json
