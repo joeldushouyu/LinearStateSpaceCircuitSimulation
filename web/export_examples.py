@@ -87,7 +87,7 @@ def naive_projection(t, net):
     U, sv, _ = np.linalg.svd(J)
     m = int((sv > 1e-9 * max(sv[0], 1e-300)).sum())
     if m != len(ind):
-        return J
+        raise ValueError(f"rank of J is {m}, but {len(ind)} independent states; cannot build the comparison reset")
     Z = U[:, :m]
     R = Z @ np.linalg.inv(Z[ind, :])
     P = np.zeros_like(J)
@@ -147,7 +147,7 @@ def export(ex_id, c: Circuit, oversample, plecs_csv, plecs_map):
         J0 = naive_projection(t, net)
         topologies[key] = {
             "C1_DSW": mat(t.C1_DSW), "ABCD": mat(ABCD),
-            "A": mat(t.A), "B": mat(t.B), "J": mat(t.J), "K": mat(t.K), "J0": mat(J0), "K0": mat(t.K),
+            "A": mat(t.A), "B": mat(t.B), "J": mat(t.J), "K": mat(t.K), "J0": mat(J0), "K0": mat((np.eye(J0.shape[0]) - J0) @ np.asarray(t.K, dtype=np.float64)),
             "Ad": mat(t.A_d), "Bd": mat(t.B_d), "Cy": mat(Cy), "Dy": mat(Dy),
             "eig": [[float(z.real), float(z.imag)] for z in ev],
             "independent": t.independent_state_labels, "dependent": t.dependent_state_labels,

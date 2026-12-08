@@ -1,5 +1,5 @@
 
-This project contain a state-space HIL(hardware-in-the-loop) Simulation
+A netlist-to-state-space simulator for switched power-electronic circuits, with a charge- and flux-conserving state reset at every switching instant. It runs in Python, offline in C++, and on an AMD Ryzen AI NPU (not real-time, no physical I/O).
 
 
 

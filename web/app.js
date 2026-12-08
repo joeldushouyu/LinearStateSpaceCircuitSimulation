@@ -5,22 +5,22 @@ import { drawSchematic, eng } from './schematic.js';
 const EXAMPLES = [
   {
     id: 'charge_sharing', tab: 'Two capacitors', title: 'Two capacitors and a switch',
-    blurb: 'C1 charges through R1. When S1 closes, C1 and C2 are tied together and their voltages must jump to one value. This simulator\'s reset keeps the total charge Q across that jump. The dashed comparison uses the rule this project had before the fix: keep one capacitor\'s voltage and set the other to match. Here it keeps C2\'s, so C1\'s charge vanishes at every closing.',
+    blurb: 'C1 charges through R1. When S1 closes, C1 and C2 are tied together and their voltages must jump to one value. This simulator\'s reset keeps the total charge Q across that jump. The dashed comparison uses the rule this project had before the fix: keep one capacitor\'s voltage and set the other to match. Here it keeps C2\'s, so the charge C1·(v1 − v2) is lost at every closing (all of it at the first, when C2 is empty).',
     show: ['VMC1', 'VMC2', 'Q'], duty: ['S1'], src: [0.2, 2], naive: true, compare: true, annotate: 'S1',
   },
   {
     id: 'buck', tab: 'Buck', title: 'Buck converter',
     blurb: '12 V in, 50 kHz, 80 % duty. While S1 is off the diode carries the inductor current; with these values the current never reaches zero, so the diode turns off only when S1 turns back on.',
-    show: ['VM1-VR', 'AM1-IL', 'AMD1'], duty: ['S1'], src: [0.25, 2],
+    show: ['VM1-VR', 'AM1-IL', 'AMD1'], duty: ['S1'], src: [0.25, 2], view: [0.88e-3, 1.0e-3],
   },
   {
     id: 'boost', tab: 'Boost', title: 'Boost converter',
-    blurb: '6 V in, 50 kHz, 60 % duty. The diode decides by itself when to conduct, from the matrices of the present topology.',
-    show: ['VM1-VR', 'AM1-IL', 'AMD1'], duty: ['S1'], src: [0.25, 2],
+    blurb: '6 V in, 50 kHz, 60 % duty. The diode decides by itself when to conduct, from the matrices of the present topology. With these values the inductor current never reaches zero; the LLC tab shows diodes turning off on their own.',
+    show: ['VM1-VR', 'AM1-IL', 'AMD1'], duty: ['S1'], src: [0.25, 2], view: [1.88e-3, 2.0e-3],
   },
   {
     id: 'half_bridge_llc', tab: 'Half-bridge LLC', title: 'Half-bridge LLC converter',
-    blurb: '1000 V in, switching at 100 kHz into a 60 µH, 24 nF resonant tank, with a centre-tapped rectifier: 2 switches and 2 diodes, 16 topologies, 40 steps per period. Dashed lines are PLECS, a commercial simulator that places events inside the step.',
+    blurb: '1000 V in, switching at 100 kHz into a 60 µH, 24 nF resonant tank, with a centre-tapped rectifier: 2 switches and 2 diodes, 16 topologies, 40 steps per period. Dashed lines are PLECS (Plexim), run with a fixed 0.5 µs step and events placed inside the step; this page steps every 0.25 µs. The two agree to about 0.3 % once the start-up transient has passed.',
     show: ['VMout', 'AML1', 'AMD1', 'AMD2'], fsw: [60e3, 160e3], src: [0.4, 1.2], plecs: true, wide: true, view: [3.0e-3, 3.04e-3],
   },
 ];
@@ -31,6 +31,7 @@ const PALETTE = {
   dark: ['#47c3df', '#a98bff', '#f0a23a', '#4fd18a', '#ff4f93', '#e4f3f8', '#d6b25e', '#8fb0bd'],
 };
 const UNIT_ORDER = ['V', 'A', 'C'];
+const METHOD = { zoh: 'exact zero-order hold' };
 const SPEEDS = { slow: 0.25, normal: 1, fast: 5 };
 const M = { L: 64, R: 14, T: 6, B: 22 };   // scope margins (px)
 
@@ -58,12 +59,11 @@ function refreshColours() {
   }
 }
 
-async function load(id) {
-  if (!cache[id]) {
-    const r = await fetch(`data/${id}.json`);
+function load(id) {
+  cache[id] ??= fetch(`data/${id}.json`).then((r) => {
     if (!r.ok) throw new Error(`data/${id}.json: ${r.status}`);
-    cache[id] = await r.json();
-  }
+    return r.json();
+  }).catch((err) => { delete cache[id]; throw err; });
   return cache[id];
 }
 
@@ -87,7 +87,7 @@ function traces(ex, data) {
     const caps = data.states.filter((s) => s.unit === 'V').map((s) => [`VM${s.name}`, s.value]);
     const idx = caps.map(([m]) => data.outputs.findIndex((o) => o.name === m));
     list.push({
-      name: 'Q', unit: 'C', label: 'Q = C1·v1 + C2·v2',
+      name: 'Q', unit: 'C', unitLabel: 'coulombs', label: 'Q = C1·v1 + C2·v2',
       get: (run) => {
         if (!run.q) {
           run.q = new Float64Array(run.steps);
@@ -138,6 +138,7 @@ async function select(id) {
   firstLoad = false;
   $('ex-blurb').textContent = ex.blurb;
   document.querySelector('.bench').style.setProperty('--left', ex.wide ? '1.2fr' : '1fr');
+  document.querySelector('.bench').classList.toggle('wide', !!ex.wide);
   S = {
     ex, data, model: prepare(data), traces: traces(ex, data),
     shown: new Set(ex.show),
@@ -159,7 +160,7 @@ async function select(id) {
   rerun();
   buildTopologies();
   renderCost();
-  history.replaceState(null, '', location.search + `#${id}`);
+  history.replaceState(null, '', location.search + `#${id}`);   // tab clicks drop the search (see boot)
   setPlaying(S.playing);
   zoomTo(S.win[0], S.win[1]);
 }
@@ -258,7 +259,7 @@ function buildChips() {
     if (on) b.style.color = t.color;
     const sw = document.createElement('i');
     if (on) sw.style.background = t.color;
-    b.append(sw, document.createTextNode(`${t.label || t.name} (${t.unit})`));
+    b.append(sw, document.createTextNode(`${t.label || t.name} (${t.unitLabel || t.unit})`));
     b.addEventListener('click', () => {
       if (S.shown.has(t.name)) S.shown.delete(t.name); else S.shown.add(t.name);
       buildChips();
@@ -327,7 +328,7 @@ function buildTopologies() {
   const box = $('topos');
   box.replaceChildren();
   const n = S.data.switches.length;
-  $('topo-sub').textContent = `${S.model.keys.length} = 2^${n} models, one per state of ${S.data.switches.map((s) => s.name).join(', ')}. Click one to pin its matrices; the bar is its share of the run.`;
+  $('topo-sub').innerHTML = `${S.model.keys.length} = 2<sup>${n}</sup> models, one per state of ${esc(S.data.switches.map((s) => s.name).join(', '))}. Click one to pin its matrices; the bar is its share of the run.`;
   S.topoCells = {};
   for (const key of [...S.model.keys].sort()) {
     const b = Object.assign(document.createElement('button'), { type: 'button', className: 'topo' });
@@ -428,9 +429,9 @@ function matricesHtml(key) {
     ? ` Dependent states here, set by the others: ${t.dependent.map((l) => labelHtml(dual(l))).join(', ')}.`
     : ' All states are independent here.';
   return `
-    <div class="mat"><h3>Continuous model</h3><p>ẋ = A x + B u</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.A }, { labels: ul, m: t.B }])}</div></div>
-    <div class="mat"><h3>Reset on entering</h3><p>x⁺ = J x + K u keeps charge and flux.${dep}</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.J }, { labels: ul, m: t.K }])}</div></div>
-    <div class="mat"><h3>Discrete step</h3><p>x[k+1] = A<sub>d</sub> x⁺ + B<sub>d</sub> u, h = ${esc(eng(h, 's'))}, ${esc(S.data.method)}</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.Ad }, { labels: ul, m: t.Bd }])}</div></div>
+    <div class="mat"><h3>Continuous model (reduced)</h3><p>ẋ = A x + B u between switching instants; dependent states follow the others.</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.A }, { labels: ul, m: t.B }])}</div></div>
+    <div class="mat"><h3>State reset</h3><p>x⁺ = J x + K u keeps the total charge of connected capacitors and the total flux linkage of connected inductors. It is applied every step; a state that already fits this topology is left unchanged.${dep}</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.J }, { labels: ul, m: t.K }])}</div></div>
+    <div class="mat"><h3>Discrete step</h3><p>x[k+1] = A<sub>d</sub> x⁺ + B<sub>d</sub> u, h = ${esc(eng(h, 's'))}, ${esc(METHOD[S.data.method] || S.data.method)}</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.Ad }, { labels: ul, m: t.Bd }])}</div></div>
     <div class="mat"><h3>Natural modes</h3><p>Eigenvalues of A for the independent states. |λ|h well below 1 means the step resolves that mode.</p><div class="scroll"><table class="m"><thead><tr><th style="text-align:left">λ (1/s)</th><th>|λ|h</th></tr></thead><tbody>${eigRows}</tbody></table></div></div>`;
 }
 
@@ -445,7 +446,7 @@ function renderMatrices(key) {
 function renderCost() {
   const c = cost(S.model);
   $('cost').innerHTML = [
-    [c.macs, 'multiply-adds per step'],
+    [c.macs, 'multiply-adds per step (every meter is an output)'],
     [eng(c.bytes, 'B'), `matrices for ${c.topologies} topologies, float32`],
     [S.data.steps.toLocaleString('en'), `steps of ${eng(1 / S.data.fs, 's')}`],
   ].map(([v, l]) => `<div><div class="fig-num">${esc(v)}</div><small>${esc(l)}</small></div>`).join('');
@@ -462,6 +463,11 @@ function renderEvent(e) {
   const before = S.model.keys[run.topoIdx[e - 1]], after = S.model.keys[run.topoIdx[e]];
   const changes = data.switches.map((s, i) => (before[i] !== after[i] ? `${s.name} ${after[i] === 'T' ? 'on' : 'off'}` : null)).filter(Boolean);
   const xs = data.states.map((s, i) => [s, run.xPre[i][e], run.xPost[i][e]]);
+  // Values far below the others of the same unit are round-off; show them as 0.
+  const scale = {};
+  for (const [s, a, b] of xs) scale[s.unit] = Math.max(scale[s.unit] || 0, Math.abs(a), Math.abs(b));
+  for (const x of xs) for (const j of [1, 2]) if (Math.abs(x[j]) < 1e-9 * scale[x[0].unit]) x[j] = 0;
+  const jump = xs.some(([s, a, b]) => Math.abs(b - a) > 1e-9 * scale[s.unit]);
   const energy = (sel) => {
     let acc = 0;
     for (let i = 0; i < xs.length; i++) for (let j = 0; j < xs.length; j++) acc += xs[i][sel] * data.E[i][j] * xs[j][sel];
@@ -475,10 +481,14 @@ function renderEvent(e) {
     extra = `<tr><th style="text-align:left">charge</th><td>${esc(eng(q(1), 'C'))}</td><td>${esc(eng(q(2), 'C'))}</td></tr>`;
   }
   const loss = e0 > 0 ? 1 - e1 / e0 : 0;
-  box.innerHTML = `<p class="note" style="margin:0 0 6px">Step ${e.toLocaleString('en')}, t = ${esc(eng(e / data.fs, 's'))}: ${esc(changes.join(', '))}.</p>
+  const msg = !jump ? 'The state does not jump here: it is already consistent with the new topology.'
+    : loss > 1e-6 ? `The jump loses ${(loss * 100).toFixed(1)} % of the stored energy. In a real circuit it heats the switch and the wiring; the ideal model puts that loss into the instant of switching. Because switching lands on the step grid, part of the jump can come from the step itself.`
+    : loss < -1e-6 ? `The stored energy rises by ${(-loss * 100).toFixed(1)} %: a source in the switched loop supplies it.`
+    : 'The state jumps, but the stored energy does not change.';
+  box.innerHTML = `<p class="note" style="margin:0 0 6px">Step ${(e + 1).toLocaleString('en')}, t = ${esc(eng(e / data.fs, 's'))}: ${esc(changes.join(', '))}.</p>
     <div class="scroll"><table class="m"><thead><tr><th></th><th>x before</th><th>x⁺ after reset</th></tr></thead><tbody>${rows}
     <tr><th style="text-align:left">energy</th><td>${esc(eng(e0, 'J'))}</td><td>${esc(eng(e1, 'J'))}</td></tr>${extra}</tbody></table></div>
-    <p class="note">${loss > 1e-6 ? `The jump loses ${esc((loss * 100).toFixed(1))} % of the stored energy. In a real circuit it heats the switch and the wiring; the ideal model puts that loss into the instant of switching.` : 'The state does not jump here: it is already consistent with the new topology.'}</p>`;
+    <p class="note">${esc(msg)}</p>`;
 }
 
 // ------------------------------------------------------------------ scope
@@ -542,7 +552,9 @@ function drawLayer(W, H, dpr) {
     ctx.lineWidth = 1;
     ctx.fillStyle = colours.mute;
     ctx.textAlign = 'right';
-    for (const v of niceTicks(lo, hi, Math.max(2, Math.floor(panelH / 40)))) {
+    let ticks = niceTicks(lo, hi, Math.max(2, Math.floor(panelH / 40)));
+    if (ticks.length < 2) ticks = niceTicks(lo, hi, 4);
+    for (const v of ticks) {
       const y = Math.round(Y(v)) + 0.5;
       ctx.beginPath(); ctx.moveTo(M.L, y); ctx.lineTo(W - M.R, y); ctx.stroke();
       ctx.fillText(eng(v, u, 3), M.L - 6, y);
@@ -640,7 +652,9 @@ function drawLayer(W, H, dpr) {
   // time axis
   ctx.fillStyle = colours.mute;
   ctx.textAlign = 'center';
-  for (const t of niceTicks(a / fs, b / fs, Math.max(2, Math.floor(PW / 110)))) {
+  let tt = niceTicks(a / fs, b / fs, Math.max(2, Math.floor(PW / 110)));
+  if (tt.filter((t) => { const x = X(t * fs); return x >= M.L - 1 && x <= W - M.R + 1; }).length < 2) tt = niceTicks(a / fs, b / fs, 4);
+  for (const t of tt) {
     const x = X(t * fs);
     if (x < M.L - 1 || x > W - M.R + 1) continue;
     const label = eng(t, 's', 3);
@@ -681,8 +695,10 @@ function renderReadout(k) {
     let sub = '';
     if (S.showNaive && S.naiveRun) sub = `keep-one rule: ${eng(t.get(S.naiveRun)[k], t.unit, 3)}`;
     else if (plecs && plecs.cols[t.name]) {
-      const i = Math.round((k / S.data.fs - plecs.t0) / plecs.dt);
-      if (i >= 0 && i < plecs.n) sub = `PLECS: ${eng(plecs.cols[t.name][i], t.unit, 3)}`;
+      // PLECS has its own sample grid: interpolate linearly at this step's time
+      const f = (k / S.data.fs - plecs.t0) / plecs.dt, i = Math.floor(f + 1e-9), w = Math.max(0, f - i);
+      const col = plecs.cols[t.name];
+      if (i >= 0 && i < plecs.n) sub = `PLECS: ${eng(i + 1 < plecs.n ? col[i] + w * (col[i + 1] - col[i]) : col[i], t.unit, 3)}`;
     }
     return `<div><small>${esc(t.label || t.name)}</small><div class="fig-num" style="color:${t.color}">${esc(eng(v, t.unit, 3))}</div>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
   }).join('');
@@ -701,6 +717,7 @@ function frame(force = false) {
   data.states.forEach((s, i) => { st[s.name] = { v: run.xPost[i][k], unit: s.unit }; });
   S.schem.update(on, st);
   $('clock').textContent = `t = ${(k / data.fs * 1e6).toFixed(2)} µs · step ${k + 1} of ${run.steps}`;
+  $('scope').setAttribute('aria-valuetext', `t = ${eng(k / data.fs, 's', 4)}`);
   renderReadout(k);
   const now = performance.now();
   if (!force && S.playing && now - S.lastPanels < 250) return;
@@ -811,7 +828,6 @@ function setupScope() {
     else if (e.key === ' ') setPlaying(!S.playing);
     else return;
     e.preventDefault();
-    cv.setAttribute('aria-valuetext', `t = ${eng(Math.floor(S.k) / S.data.fs, 's', 4)}`);
   });
   $('play').addEventListener('click', () => S && setPlaying(!S.playing));
   $('zoom-all').addEventListener('click', () => S && zoomTo(0, S.run.steps));
@@ -846,6 +862,7 @@ async function check() {
     lines.push(`${ex.id}: ${run.steps} steps, worst relative difference ${worst.toExponential(2)} (${where})`);
   }
   out.textContent = lines.join('\n');
+  out.scrollIntoView({ block: 'center' });
   window.__check = lines;
 }
 
@@ -854,7 +871,11 @@ async function check() {
   for (const ex of EXAMPLES) {
     const b = Object.assign(document.createElement('button'), { type: 'button', textContent: ex.tab });
     b.dataset.id = ex.id;
-    b.addEventListener('click', () => select(ex.id));
+    b.addEventListener('click', () => {
+      if (ex.id === S?.ex.id) return;
+      history.pushState(null, '', location.pathname + `#${ex.id}`);   // Back returns to the previous example
+      select(ex.id);
+    });
     $('tabs').append(b);
   }
   refreshColours();
@@ -862,10 +883,12 @@ async function check() {
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', retheme);
   new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   setupScope();
-  addEventListener('hashchange', () => {
+  const fromUrl = () => {
     const id = location.hash.slice(1);
     if (EXAMPLES.some((e) => e.id === id) && id !== S?.ex.id) select(id);
-  });
+  };
+  addEventListener('hashchange', fromUrl);
+  addEventListener('popstate', fromUrl);
   const want = location.hash.slice(1);
   select(EXAMPLES.some((e) => e.id === want) ? want : 'charge_sharing');
   requestAnimationFrame(tick);

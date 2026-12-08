@@ -22,6 +22,12 @@ export function prepare(data) {
   return { data, nx, nu, ny, d, topo, keys: Object.keys(data.topologies) };
 }
 
+// Python's round(): halves go to the even neighbour.
+function pyRound(v) {
+  const r = Math.round(v);
+  return Math.abs(v % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
+}
+
 // Simulation.py SwitchSimulationModule.pwm_at_time_t
 function pwm(sw, step0, fs, f, duty) {
   let on;
@@ -29,7 +35,7 @@ function pwm(sw, step0, fs, f, duty) {
   else if (duty === 1) on = true;
   else {
     const t = step0 / fs;
-    const step = Math.round((t - sw.delay) * fs);
+    const step = pyRound((t - sw.delay) * fs);
     const frac = ((((step + 0.5) / (fs / f)) % 1) + 1) % 1;
     on = frac < duty - 1e-9;
   }

@@ -4,16 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Switched circuits as matrices</title>
-<meta name="claude:search" content="An interactive gallery of power-electronic circuits simulated in the browser from precomputed state-space matrices, one per switch and diode state. Each example shows the schematic with live switch states, an oscilloscope view with logic traces, and the matrices of the active topology, including the state reset at switching events. Like a circuit simulator or an online oscilloscope demo.">
-<meta name="description" content="Power converters simulated in your browser from one precomputed state-space model per switch and diode state, with a state reset that keeps charge and flux at every switching event.">
+<meta name="description" content="Power converters simulated in your browser from one precomputed state-space model per switch and diode state, with a state reset that keeps charge and flux linkage at every switching instant.">
 <meta property="og:title" content="Switched circuits as matrices">
-<meta property="og:description" content="Power converters simulated in your browser from one precomputed state-space model per switch and diode state, checked against PLECS.">
+<meta property="og:description" content="Power converters simulated in your browser from one precomputed state-space model per switch and diode state; the LLC example is overlaid with PLECS.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://joeldushouyu.github.io/LinearStateSpaceCircuitSimulation/">
 <meta property="og:image" content="https://joeldushouyu.github.io/LinearStateSpaceCircuitSimulation/og.png">
+<meta property="og:image:alt" content="Two capacitors joined by a switch: the simulated voltages jump to a common value while the total charge stays constant.">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image:alt" content="Two capacitors joined by a switch: the simulated voltages jump to a common value while the total charge stays constant.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="modulepreload" href="sim.js">
+<link rel="modulepreload" href="schematic.js">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 /* VOICE work: a lab bench page for power-electronics and HIL engineers
@@ -44,6 +47,7 @@ a{color:inherit}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
 .blurb{margin:0 0 8px;color:var(--ink);max-width:60ch}
 .schem-wrap{overflow-x:auto;margin:4px -4px 0}
+.schem-hint{display:none;margin:2px 0 0}
 #schem{display:block;width:100%;height:auto}
 #schem .w{fill:none;stroke:var(--ink);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 #schem .thin{stroke-width:1.8}
@@ -121,7 +125,8 @@ footer{color:var(--mute);font-size:14px}
 @media(max-width:600px){.fig{min-height:340px}.card{padding:12px}h2{font-size:24px}
 .lead .more{display:none}
 .tabs{flex-wrap:nowrap;overflow-x:auto;margin:0 -16px;padding:0 16px 4px;scrollbar-width:none}.tabs button{flex:none}
-.bench>.scope-card{order:-1}
+.ex-card{display:contents}.ex-head{order:-2}.ex-body{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}.bench>.scope-card{order:-1}
+.bench.wide .schem-hint{display:block}.bench.wide #schem{min-width:680px!important}.bench.wide #schem text{font-size:13px}.bench.wide #schem text.lab{font-size:14px}
 .controls{grid-template-columns:minmax(0,1fr)}.slider{flex-wrap:wrap}.slider output{order:0;text-align:left}
 #schem text{font-size:16px}#schem text.lab{font-size:17px}
 .scope-head .row{gap:6px}.btn{padding:8px 10px}.clock{min-width:0}}
@@ -132,18 +137,23 @@ footer{color:var(--mute);font-size:14px}
 <header class="band wrap top">
   <div>
     <h1>Switched circuits as matrices</h1>
-    <p class="lead">Each on/off state of a converter's switches and diodes gets its own state-space model, derived from the netlist ahead of time. <span class="more">A simulation step is then one fixed-size matrix product plus a diode check, the shape real-time simulators need. The same step runs here in your browser, in C++, and on an AMD Ryzen AI NPU (not yet in real time).</span></p>
+    <p class="lead">Each on/off state of a converter's switches and diodes gets its own state-space model, derived from the netlist ahead of time. <span class="more">At each switching instant a state reset keeps the total charge and flux linkage, and a simulation step is one fixed-size matrix–vector product plus a diode check. This page runs that step in JavaScript. The same matrices also run offline in C++ and on an AMD Ryzen AI NPU (not real-time, no physical I/O).</span></p>
   </div>
   <nav class="tabs" id="tabs" aria-label="Examples"></nav>
 </header>
 
 <main class="band wrap" style="padding-top:0">
   <div class="bench">
-    <section class="card" aria-labelledby="ex-title">
-      <h2 id="ex-title">Loading…</h2>
-      <p class="blurb" id="ex-blurb">Fetching the precomputed matrices.</p>
-      <div class="schem-wrap"><svg id="schem" role="img" aria-label="Circuit schematic"></svg></div>
-      <div class="controls" id="controls"></div>
+    <section class="card ex-card" aria-labelledby="ex-title">
+      <div class="ex-head">
+        <h2 id="ex-title">Loading…</h2>
+        <p class="blurb" id="ex-blurb">Fetching the precomputed matrices.</p>
+      </div>
+      <div class="ex-body">
+        <div class="schem-wrap"><svg id="schem" role="img" aria-label="Circuit schematic"></svg></div>
+        <p class="note schem-hint">Scroll sideways to see the whole circuit →</p>
+        <div class="controls" id="controls"></div>
+      </div>
     </section>
 
     <section class="card scope-card" aria-label="Oscilloscope">
@@ -166,7 +176,7 @@ footer{color:var(--mute);font-size:14px}
       <div class="chips" id="chips"></div>
       <div class="fig" id="scope-box"><canvas id="scope" tabindex="0" role="slider" aria-label="Oscilloscope; arrow keys move the playhead, plus and minus zoom, space plays" aria-valuetext="t = 0"></canvas></div>
       <div class="row" style="margin-top:10px" id="overlays"></div>
-      <p class="note" id="scope-note">Click or drag on the scope to move the playhead; scroll to zoom.</p>
+      <p class="note" id="scope-note">Click or drag on the scope to move the playhead; Ctrl + scroll to zoom.</p>
     </section>
   </div>
 
@@ -183,13 +193,13 @@ footer{color:var(--mute);font-size:14px}
         <div class="topo-grid" id="topos"></div>
       </section>
       <section class="card event" aria-labelledby="ev-title">
-        <h3 id="ev-title">Last switching event</h3>
+        <h3 id="ev-title">Last switching instant</h3>
         <div id="event"></div>
       </section>
       <section class="card" aria-labelledby="cost-title">
         <h3 id="cost-title">Cost of one step</h3>
         <div class="figs" id="cost"></div>
-        <p class="note">Multiply-accumulates per step for the folded matrices that the C++ and AMD NPU versions run, and float32 storage for all topologies.</p>
+        <p class="note">Multiply-adds per step for this page's folded matrices, in which every meter counts as an output, and float32 storage for all topologies. The C++ and NPU versions use the same folded form, usually with fewer outputs.</p>
       </section>
     </div>
   </div>
@@ -199,7 +209,7 @@ footer{color:var(--mute);font-size:14px}
     <div class="below" style="margin-top:8px">
       <div>
         <p style="margin-top:0">The netlist is turned into one state-space model per switch and diode state: ẋ = A x + B u, y = C x + D u. Each is discretised once at the fixed step h, so at run time a step only picks the model for the present state and multiplies.</p>
-        <p>When the topology changes, capacitors can be tied together or inductor currents cut. The state then has to jump. The reset x⁺ = J x + K u keeps charge and flux linkage across that jump, and it is folded into the discrete matrices, so it costs nothing at run time. Diodes switch on the sign of their current and voltage, computed from the same matrices. Per step that is one product of a fixed-size matrix with [x; u] for the next state and outputs, plus a few rows for the diode decisions.</p>
+        <p>When the topology changes, capacitors can be connected in parallel, or inductors forced into series. The state then has to jump. The state reset x⁺ = J x + K u keeps the total charge of the connected capacitors and the total flux linkage of the connected inductors across that jump. It is folded into the discrete matrices, so it costs nothing at run time. A diode turns on when its voltage is positive and off when its current is negative, now and one step ahead; at a switching instant, the sign of the reset's impulse decides. Diodes are decided once per step. Per step that is one product of a fixed-size matrix with [x; u] for the next state and outputs, plus a few rows for the diode decisions.</p>
         <p>Sliders that change the switching or the input reuse the same matrices: only the switching pattern and u change. Changing a component value would need new matrices.</p>
       </div>
       <div>
@@ -207,7 +217,8 @@ footer{color:var(--mute);font-size:14px}
         <ul class="limits">
           <li>Ideal switches and diodes; linear R, L, C, coupled inductors and controlled sources.</li>
           <li>2<sup>n</sup> models for n switches and diodes, all precomputed.</li>
-          <li>Switching events land on the step grid. The LLC runs at 40 steps per period here; at 20 the late diode turn-off leaves a ±1.4 V output ripple that PLECS, which locates events inside the step, does not have.</li>
+          <li>Switching instants land on the step grid. The LLC runs at 40 steps per period here; at 20 the late diode turn-off leaves a ±1.4 V output ripple that PLECS, which locates events inside the step, does not have.</li>
+          <li>No dead time or body diodes: in the LLC, S2 is the exact complement of S1.</li>
         </ul>
         <details style="margin-top:12px"><summary>Netlist of this example</summary><pre id="netlist"></pre></details>
       </div>
@@ -217,8 +228,10 @@ footer{color:var(--mute);font-size:14px}
 </main>
 
 <footer class="band wrap" style="padding-top:0">
-  Source and thesis: <a href="https://github.com/joeldushouyu/LinearStateSpaceCircuitSimulation">LinearStateSpaceCircuitSimulation on GitHub</a>.
-  The same matrices run in C++ and on an AMD Ryzen AI NPU; that version is not yet real-time and has no physical I/O, so it is not yet a hardware-in-the-loop system.
+  Source: <a href="https://github.com/joeldushouyu/LinearStateSpaceCircuitSimulation">LinearStateSpaceCircuitSimulation on GitHub</a>.
+  Method: Shouyu Du, <a href="https://github.com/joeldushouyu/LinearStateSpaceCircuitSimulation/blob/half-bridge-for-paper/thesis.pdf"><i>Exploration of Real-Time Power Electronic Simulation on AMD NPU</i></a>, M.S. thesis, Clemson University, 2026.
+  The same matrices run offline in C++ and on an AMD Ryzen AI NPU; that version is not real-time and has no physical I/O, so it is not a hardware-in-the-loop system.
+  PLECS is a trademark of Plexim; the reference run was made by the author. Fonts: Inter and Space Grotesk (SIL Open Font License), served by Google Fonts.
 </footer>
 <script type="module" src="app.js"></script>
 </body>
