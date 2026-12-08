@@ -3,6 +3,8 @@ import json
 import os
 import sys
 
+import numpy as np
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "web"))
 
 from circuit_data import MAX_STEPS, editor_json   # noqa: E402
@@ -118,3 +120,28 @@ def test_every_method_ships_its_step():
     assert np.array_equal(Ad, np.array(t["discrete"]["trapezoid"]["Ad"]))
     growth = {m: v["growth"] for m, v in t["discrete"].items()}
     assert growth["forward_euler"] > 1.1 and abs(growth["zoh"] - 1) < 1e-9 and growth["backward_euler"] < 1
+
+
+def test_new_step_reuses_the_build_and_matches_a_fresh_one():
+    """The Time step menu sends the same netlist at a new step: the module is
+    discretised again (no progress calls) and the page data equals a fresh build."""
+    import circuit_data
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+    from circuits import half_bridge_llc
+    net = half_bridge_llc().netlist
+
+    def req(fs, method):
+        return json.dumps({"netlist": net, "fs": fs, "end_time": 1e-4, "f_sw": 1e5, "method": method})
+
+    circuit_data._last = None
+    editor_json(req(4e6, "zoh"))
+    calls = []
+    again = json.loads(editor_json(req(2e6, "pade02"), lambda d, n: calls.append(d)))
+    assert calls == []
+    circuit_data._last = None
+    fresh = json.loads(editor_json(req(2e6, "pade02")))
+    assert again["fs"] == fresh["fs"] == 2e6 and again["method"] == fresh["method"] == "pade02"
+    for key, t in fresh["topologies"].items():
+        for name in ("ABCD", "C1_DSW", "Ad", "Bd"):
+            a, b = np.asarray(again["topologies"][key][name]), np.asarray(t[name])
+            assert np.allclose(a, b, rtol=1e-12, atol=1e-12 * max(1.0, np.abs(b).max())), (key, name)

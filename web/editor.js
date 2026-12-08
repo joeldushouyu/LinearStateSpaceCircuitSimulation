@@ -733,11 +733,15 @@ addEventListener('message', (e) => {
 
 // The results' Time step menu: the new step goes into the run settings (Undo
 // takes it back) and the circuit is built again.
+// The viewer is told what happens ('step-status'), and 'step-failed' if the
+// old results stay; the same netlist is only discretised again (circuit_data.py).
 async function changeStep(h) {
-  const tell = () => viewer.contentWindow.postMessage({ type: 'step-failed' }, location.origin);
-  if (!(h > 0 && isFinite(h)) || running) { tell(); return; }
+  const post = (type, text, done, total) => viewer.contentWindow.postMessage({ type, text, done, total }, location.origin);
+  if (!(h > 0 && isFinite(h))) { post('step-failed', 'Not a valid time step.'); return; }
+  if (running) { post('step-failed', 'A build is still running; try again when it has finished.'); return; }
+  post('step-status', `Building at h = ${eng(h, 's')}…`);
   change(() => { doc.sim.h = h; });
-  if (!(await run())) tell();
+  if (!(await run((text, done, total) => post('step-status', text, done, total)))) post('step-failed', `Not changed: ${$('status').textContent}`);
 }
 viewer.src = 'index.html?embed';
 
@@ -748,8 +752,16 @@ function setRunning(on) {
   $('run').classList.toggle('primary', !on);
 }
 
-// Builds and shows the circuit; true if the results were updated.
-async function run() {
+// The bar beside Run: indeterminate while Python loads, then topologies built of all.
+function buildProgress(done, total) {
+  const bar = $('build-bar');
+  if (total) { bar.max = total; bar.value = done; } else bar.removeAttribute('value');
+  $('build-text').textContent = total ? `${done} / ${total} topologies` : pythonLoading() ? 'Loading Python…' : 'Building…';
+}
+
+// Builds and shows the circuit; true if the results were updated. onStatus
+// (text, done, total) also gets the progress messages.
+async function run(onStatus = () => {}) {
   if (running) return false;
   showProblems = true;
   const { lines, problems } = runProblems();
@@ -757,11 +769,17 @@ async function run() {
   render();
   if (!lines) { status('Fix the problems in the list first.'); return false; }
   setRunning(true);
-  status(pythonLoading() || 'Building the matrices…');
+  const report = (text, done, total) => {
+    status(text);
+    buildProgress(done, total);
+    onStatus(text, done, total);
+  };
+  $('build').hidden = false;
+  report(pythonLoading() || 'Building the matrices…');
   const t0 = performance.now();
   const built = JSON.stringify(portable(doc));
   try {
-    const data = await python({ netlist: lines, fs: 1 / doc.sim.h, end_time: doc.sim.end, f_sw: switchFrequency(doc), method: doc.sim.method }, status);
+    const data = await python({ netlist: lines, fs: 1 / doc.sim.h, end_time: doc.sim.end, f_sw: switchFrequency(doc), method: doc.sim.method }, report);
     if (data.error) {
       updateProblems([{ level: 'error', text: `The simulator could not build this circuit: ${data.error}`, ids: [] }]);
       status('The simulator reported a problem (see the list).');
@@ -781,6 +799,7 @@ async function run() {
     return false;
   } finally {
     setRunning(false);
+    $('build').hidden = true;
   }
 }
 

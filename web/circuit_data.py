@@ -206,6 +206,24 @@ def reference_json(request_json: str) -> str:
     return json.dumps({"y": np.asarray(ss.y_output, dtype=np.float64).tolist()})
 
 
+# The editor's last build: (netlist, module). A new time step or method for the
+# same netlist (the results' Time step menu) only discretises it again, which
+# takes milliseconds instead of deriving every topology.
+_last: tuple[tuple[str, ...], StateSpaceSimulationModule] | None = None
+
+
+def _module(netlist: list[str], fs: float, method: str, progress=None) -> StateSpaceSimulationModule:
+    global _last
+    if _last is not None and _last[0] == tuple(netlist):
+        ss = _last[1]
+        ss.set_step(fs, method)
+        return ss
+    _last = None   # a failed build must not leave the old circuit behind
+    ss = build_module(netlist, fs, method, supress_inconsistency=True, progress=progress)
+    _last = (tuple(netlist), ss)
+    return ss
+
+
 def editor_json(request_json: str, progress=None) -> str:
     """Entry point for web/py-worker.js.
 
@@ -223,8 +241,7 @@ def editor_json(request_json: str, progress=None) -> str:
         # inductors in series) are handled by the state reset like any other
         # topology. A changing source tied to a state is not (its derivative
         # is lost); the editor's checks (web/netlist.js) report that case.
-        ss = build_module(req["netlist"], req["fs"], req.get("method", "zoh"),
-                          supress_inconsistency=True, progress=progress)
+        ss = _module(req["netlist"], req["fs"], req.get("method", "zoh"), progress)
         data = page_data(ss, req["netlist"], req["end_time"], req.get("f_sw", 0.0))
     except Exception as e:   # reported on the page instead of a traceback
         return json.dumps({"error": _explain(e)})

@@ -1,5 +1,7 @@
 import { prepare, simulate, cost, METHOD_NAMES, MIN_STEPS_PER_PERIOD, methodsOf, isDiodeMeter, worstDifference } from './sim.js';
 import { drawSchematic, eng, SCHEMATICS } from './schematic.js';
+import { toSchematic } from './netlist.js';
+import { exampleDrawing } from './editor-examples.js';
 
 // view: default window in seconds (null = whole run); compare: comparison on at load
 const EXAMPLES = [
@@ -20,9 +22,46 @@ const EXAMPLES = [
   },
   {
     id: 'half_bridge_llc', tab: 'Half-bridge LLC', title: 'Half-bridge LLC converter',
-    blurb: '1000 V in, switching at 100 kHz into a 60 µH, 24 nF resonant tank, with a centre-tapped rectifier: 2 switches and 2 diodes, 16 topologies, 40 steps per period. Dashed lines are PLECS (Plexim), run with a fixed 0.5 µs step and events placed inside the step; this page steps every 0.25 µs. The two agree to about 0.3 % once the start-up transient has passed.',
+    blurb: '1000 V in, switching at 100 kHz into a 60 µH, 24 nF resonant tank, with a centre-tapped rectifier: 2 switches and 2 diodes, 16 topologies, 40 steps per period. Dashed lines are PLECS (Plexim), run with a fixed 0.5 µs step and events placed inside the step; this page steps every 0.25 µs. The two agree to about 0.3 % once the start-up transient has passed. Dotted lines are SPICE.',
     show: ['VMout', 'AML1', 'AMD1', 'AMD2'], fsw: [60e3, 160e3], src: [0.4, 1.2], plecs: true, wide: true, view: [3.0e-3, 3.04e-3],
   },
+  // drawn by the circuit editor (editor-examples.js), which offers them as starting points
+  {
+    id: 'fb_llc', tab: 'Full-bridge LLC', title: 'Full-bridge LLC converter', drawing: true,
+    blurb: '400 V in, 100 kHz into a 30 µH, 84 nF tank (resonant at 100 kHz), an 8:1 transformer and a full-bridge rectifier: about 49 V out. 4 switches and 4 diodes give 256 topologies, all precomputed. At 80 steps per period the output is 0.2 % below SPICE; at 40 it is 1 % below, because each diode turns off at the end of a step rather than inside it (pick 40 under Time step to see it).',
+    show: ['VMo', 'AMr', 'AM_D1', 'AM_D3'], fsw: [60e3, 160e3], src: [0.4, 1.2], wide: true, view: [0.97e-3, 1.0e-3],
+  },
+  {
+    id: 'dab', tab: 'DAB', title: 'Dual active bridge', drawing: true,
+    blurb: 'Two full bridges on either side of a 1:1 transformer and a 50 µH link inductor; the secondary bridge switches 0.1 period after the primary, and that phase shift sets the power. 8 switches, 256 topologies, no diodes: every switch is driven.',
+    show: ['VMo', 'AMk'], src: [0.4, 1.2], wide: true, view: [2.97e-3, 3.0e-3],
+  },
+  {
+    id: 'inverter_3ph', tab: '3-phase inverter', title: 'Three-phase inverter with LC filter', drawing: true,
+    blurb: 'A 600 V six-step inverter: each leg is on for half of the 400 Hz period, the legs a third of a period apart. An LC filter (1 mH, 25 µF) smooths the steps into nearly sine waves for a star 10 Ω + 5 mH load. 6 switches, 64 topologies, 9 states; both star points float, so one load current always follows from the other two (a dependent state). The legs switch 66.7 steps apart, between grid points, which is most of the difference from SPICE.',
+    show: ['VMa', 'VMab', 'AMa', 'AMl'], fsw: [200, 800], src: [0.25, 1.5], wide: true,
+  },
+  {
+    id: 'flyback', tab: 'Flyback', title: 'Flyback converter with RCD clamp', drawing: true,
+    blurb: '48 V in, 100 kHz, 40 % duty through a 2:1 coupled inductor with 2 % leakage. When S1 opens, the leakage current has nowhere to go but the clamp diode Dc into Cc and Rc; the secondary then delivers the stored energy to the output. The clamp conducts for about 0.2 µs, so this example takes 100 steps per period.',
+    show: ['VMo', 'AMs', 'AM_Do', 'AM_Dc'], duty: ['S1'], src: [0.25, 1.5], view: [1.97e-3, 2.0e-3],
+  },
+  {
+    id: 'interleaved_boost', tab: 'Interleaved boost', title: 'Two-phase interleaved boost', drawing: true,
+    blurb: '24 V to about 48 V through two boost phases that switch half a period apart. Each inductor ripples at 100 kHz, but the output capacitor sees the two currents interleaved, so its ripple is at 200 kHz and smaller.',
+    show: ['VMo', 'AM1', 'AM2'], duty: ['S1', 'S2'], src: [0.25, 1.5], view: [2.97e-3, 3.0e-3],
+  },
+];
+
+// The schematic of a gallery example: hand-placed (schematic.js) or the editor's drawing.
+const schematicOf = (id) => SCHEMATICS[id] ?? toSchematic(exampleDrawing(id));
+
+// Reference simulations drawn with this page's traces (same colours):
+// PLECS (in <id>.json, the LLC only) and SPICE (<id>.spice.json, every gallery
+// example, web/spice_reference.py). Both were run with the example's values.
+const REFS = [
+  { key: 'plecs', name: 'PLECS', dash: [6, 4], toggle: 'PLECS reference (dashed)' },
+  { key: 'spice', name: 'SPICE', dash: [1.5, 3], toggle: 'SPICE reference, ngspice (dotted)' },
 ];
 
 // Trace colours (the accent pink is kept for "switched on").
@@ -63,7 +102,10 @@ function refreshColours() {
 
 // An example's data; with n, the same example at n steps per switching period.
 function load(id, n) {
-  const file = n ? `data/${id}.x${n}.json` : `data/${id}.json`;
+  return fetchJson(n ? `data/${id}.x${n}.json` : `data/${id}.json`);
+}
+
+function fetchJson(file) {
   cache[file] ??= fetch(file).then((r) => {
     if (!r.ok) throw new Error(`${file}: ${r.status}`);
     return r.json();
@@ -147,7 +189,7 @@ async function select(id) {
     if (token !== selectToken) return;
     if (other) data = { ...other, plecs: other.plecs ?? data.plecs };
   }
-  show(ex, data, SCHEMATICS[id], link);
+  show(ex, data, schematicOf(id), link);
   history.replaceState(null, '', location.search + `#${id}`);   // tab clicks drop the search (see boot)
 }
 
@@ -179,7 +221,7 @@ function show(ex, data, sch, link = {}) {
     ex, data, method, model: prepare(data, method), traces: traces(ex, data),
     shown: new Set(ex.show),
     params: link.params ? structuredClone(link.params) : { duty: {}, fsw: null, srcScale: 1 },
-    showNaive: link.compare ?? !!ex.compare, showPlecs: !!ex.plecs,
+    showNaive: link.compare ?? !!ex.compare, showRef: { plecs: !!ex.plecs, spice: true }, spice: null,
     playing: link.play ?? !reduceMotion, k: 0,
     win: [0, data.steps], pinned: null, panelKey: null, lastEvent: -2, topoCells: null,
     allChips: false, layer: null, layerKey: '', lastPanels: 0,
@@ -198,6 +240,35 @@ function show(ex, data, sch, link = {}) {
   renderCost();
   setPlaying(S.playing);
   zoomTo(S.win[0], S.win[1]);
+  // the SPICE reference loads after the page is shown (it can be a few MB)
+  if (!EMBED) {
+    const mine = S;
+    fetchJson(`data/${ex.id}.spice.json`).then((ref) => {
+      if (S !== mine) return;
+      S.spice = ref;
+      buildOverlays();
+      updateNotes();
+      S.layerKey = '';
+      frame(true);
+    }, () => {});
+  }
+}
+
+// The references to draw: [{ name, dash, ref }], none while a slider has
+// changed the circuit away from the values they were run with.
+function activeRefs() {
+  if (!paramsAreDefault()) return [];
+  return REFS.map((r) => ({ ...r, ref: r.key === 'spice' ? S.spice : S.data[r.key] }))
+    .filter((r) => r.ref && S.showRef[r.key]);
+}
+
+// A reference's value at simulation step k (its own time grid, linear interpolation), or null.
+function refAt(ref, name, k) {
+  const col = ref.cols[name];
+  if (!col) return null;
+  const f = (k / S.data.fs - ref.t0) / ref.dt, i = Math.floor(f + 1e-9), w = Math.max(0, f - i);
+  if (i < 0 || i >= ref.n) return null;
+  return i + 1 < ref.n ? col[i] + w * (col[i + 1] - col[i]) : col[i];
 }
 
 function rerun() {
@@ -273,21 +344,26 @@ function buildControls() {
   if (steps) {
     const sel = Object.assign(document.createElement('select'), { id: 'steps', className: 'btn' });
     for (const o of steps.options) sel.append(new Option(o.text, o.value, false, o.value === steps.current));
+    // while the editor builds again: the menu is locked and the note says what happens
+    const note = Object.assign(document.createElement('span'), { id: 'step-note', className: 'note step-note' });
+    note.setAttribute('role', 'status');
     sel.addEventListener('change', () => { sel.disabled = true; steps.choose(sel.value); });
-    row(steps.label, 'steps', sel);
+    row(steps.label, 'steps', sel, note);
   }
+  // a switch's label shows both its frequency and its duty, whichever slider moved
+  const switchLabel = (sw) => S.schem.setValue(sw.name, `${eng(S.params.fsw ?? sw.f, 'Hz')} · ${Math.round((S.params.duty[sw.name] ?? sw.duty) * 100)}%`);
   for (const name of ex.duty || []) {
     const sw = data.switches.find((s) => s.name === name);
     add(`duty-${name}`, `${name} duty`, 0.05, 0.95, 0.01, sw.duty, S.params.duty[name] ?? sw.duty, (v) => `${Math.round(v * 100)} %`, (v) => {
       if (Math.abs(v - sw.duty) < 1e-9) delete S.params.duty[name]; else S.params.duty[name] = v;
-      S.schem.setValue(name, `${eng(sw.f, 'Hz')} · ${Math.round(v * 100)}%`);
+      switchLabel(sw);
     });
   }
   if (ex.fsw) {
     const f0 = data.f_sw;
     add('fsw', 'Switching f', ex.fsw[0], ex.fsw[1], (ex.fsw[1] - ex.fsw[0]) / 200, f0, S.params.fsw ?? f0, (v) => `${eng(v, 'Hz')}, ${(data.fs / v).toFixed(1)} steps/period`, (v) => {
       S.params.fsw = v === f0 ? null : v;
-      for (const s of data.switches) if (s.kind === 'switch') S.schem.setValue(s.name, `${eng(v, 'Hz')} · ${Math.round(s.duty * 100)}%`);
+      for (const s of data.switches) if (s.kind === 'switch') switchLabel(s);
     });
   }
   if (ex.src) {
@@ -325,7 +401,14 @@ function stepOptions() {
     };
   }
   if (!EMBED) return null;
-  const ask = (hNew) => { S.keepParams = true; window.parent.postMessage({ type: 'step', h: hNew }, location.origin); };
+  const ask = (hNew) => {
+    S.keepParams = true;
+    stepNote(`Building at h = ${eng(hNew, 's')}…`);
+    window.parent.postMessage({ type: 'step', h: hNew }, location.origin);
+    // an editor that never answers (an older copy still cached) must not leave the menu locked
+    clearTimeout(S.stepTimer);
+    S.stepTimer = setTimeout(() => stepFailed('The editor did not answer. Reload the page (Ctrl+Shift+R): the browser may still hold an older copy of it.'), 5000);
+  };
   if (f) {
     const now = Math.round(data.fs / f * 1000) / 1000;
     const ns = [...new Set([10, 20, 40, 80, now])].sort((a, b) => a - b);
@@ -343,6 +426,22 @@ function stepOptions() {
   };
 }
 
+// The note beside the Time step menu (embedded in the editor).
+function stepNote(text, done, total) {
+  const note = $('step-note');
+  if (!note) return;
+  note.textContent = text;
+  if (total) note.prepend(Object.assign(document.createElement('progress'), { max: total, value: done }), ' ');
+}
+
+// The editor kept the old step: unlock the menu, showing why.
+function stepFailed(why) {
+  clearTimeout(S.stepTimer);
+  S.keepParams = false;
+  buildControls();
+  stepNote(why);
+}
+
 // The gallery example at n steps per switching period, keeping the method,
 // slider values, playhead and zoom.
 async function changeSteps(n) {
@@ -352,7 +451,7 @@ async function changeSteps(n) {
   if (!next) { buildControls(); return; }   // could not load: keep the current step
   next.plecs ??= base.plecs;
   const fs = data.fs;
-  show(ex, next, SCHEMATICS[ex.id], {
+  show(ex, next, schematicOf(ex.id), {
     method: S.method, params: S.params, t: S.k / fs, zoom: [S.win[0] / fs, S.win[1] / fs], play: S.playing,
   });
   setLinkParam('steps', n === base.oversample ? null : n);
@@ -408,7 +507,11 @@ function buildOverlays() {
     return l;
   };
   if (S.ex.naive) toggle('naive', 'Compare: keep one capacitor\'s voltage instead (dashed)', S.showNaive, (v) => { S.showNaive = v; });
-  S.plecsToggle = S.data.plecs ? toggle('plecs', 'PLECS reference (dashed)', true, (v) => { S.showPlecs = v; }) : null;
+  S.refToggles = [];
+  for (const r of REFS) {
+    if (!(r.key === 'spice' ? S.spice : S.data[r.key])) continue;
+    S.refToggles.push(toggle(r.key, r.toggle, S.showRef[r.key], (v) => { S.showRef[r.key] = v; renderRefTable(); }));
+  }
 }
 
 function plecsMean(name, t0, t1) {
@@ -427,10 +530,12 @@ function updateNotes() {
   const touch = matchMedia('(pointer: coarse)').matches;
   const spp = stepsPerPeriod();
   let note = `Step h = ${eng(1 / S.data.fs, 's')}${spp ? `, ${+spp.toFixed(1)} steps per switching period` : ''}. ${touch ? 'Tap or drag sideways on the scope to move the playhead.' : 'Click or drag on the scope to move the playhead; Ctrl + scroll or pinch to zoom.'}`;
-  if (S.plecsToggle) {
-    const ok = paramsAreDefault();
-    S.plecsToggle.setAttribute('aria-disabled', !ok);
-    S.plecsToggle.querySelector('input').disabled = !ok;
+  const ok = paramsAreDefault();
+  for (const l of S.refToggles || []) {
+    l.setAttribute('aria-disabled', !ok);
+    l.querySelector('input').disabled = !ok;
+  }
+  if (S.data.plecs) {
     const i = S.data.outputs.findIndex((o) => o.name === 'VMout');
     const T = S.run.steps / S.data.fs;
     if (ok && i >= 0) {
@@ -443,6 +548,43 @@ function updateNotes() {
   }
   $('scope-note').textContent = note;
   updateQuality(spp);
+  renderRefTable();
+}
+
+// Every meter against SPICE over the last whole switching periods (about the
+// last fifth of the run, past the start-up): means, RMS values and the RMS of
+// the difference, as a share of the SPICE RMS.
+function renderRefTable() {
+  const box = $('ref-table');
+  const ref = S.spice;
+  if (!ref || EMBED) { box.hidden = true; return; }
+  box.hidden = false;
+  const head = `<summary>Every meter against SPICE (${esc(ref.tool)})</summary>`;
+  if (!paramsAreDefault()) {
+    box.innerHTML = `${head}<p class="note">SPICE was run with the example's values; press Reset values to compare.</p>`;
+    return;
+  }
+  const { fs, f_sw } = S.data, n = S.run.steps;
+  const per = f_sw ? Math.max(1, Math.round(fs / f_sw)) : 1;
+  const k0 = Math.max(0, n - Math.max(1, Math.floor(0.2 * n / per)) * per);
+  const num = (v, unit) => (Number.isFinite(v) ? eng(v, unit, 4) : 'diverged');
+  const rows = S.data.outputs.map((o, i) => {
+    const y = S.run.y[i];
+    let sa = 0, sb = 0, qa = 0, qb = 0, qd = 0, m = 0;
+    for (let k = k0; k < n; k++) {
+      const b = refAt(ref, o.name, k);
+      if (b == null) continue;
+      const a = y[k];
+      sa += a; sb += b; qa += a * a; qb += b * b; qd += (a - b) * (a - b); m++;
+    }
+    if (!m) return '';
+    const rmsB = Math.sqrt(qb / m), diff = Math.sqrt(qd / m) / (rmsB || 1) * 100;
+    const big = !(diff < 1);
+    return `<tr${big ? ' class="big"' : ''}><th scope="row">${esc(o.name)}</th><td>${num(sa / m, o.unit)}</td><td>${num(sb / m, o.unit)}</td><td>${num(Math.sqrt(qa / m), o.unit)}</td><td>${num(rmsB, o.unit)}</td><td>${Number.isFinite(diff) ? diff.toFixed(diff < 0.1 ? 3 : 2) : '—'} %</td></tr>`;
+  }).join('');
+  const span = `the last ${eng((n - k0) / fs, 's')}${f_sw ? ` (${Math.round((n - k0) / per)} switching periods)` : ''}`;
+  box.innerHTML = `${head}<p class="note">Over ${span}. SPICE places every switching edge at its exact time and uses near-ideal switches (1 mΩ on) and diodes (about 15 mV forward); this page switches on its ${eng(1 / fs, 's')} step grid with ${esc(METHOD_NAMES[S.method] || S.method)}. The RMS of the difference counts every sample, so an edge a step early or late adds to it even where the means agree. Rows of 1 % or more are marked.</p>
+  <div class="scroll"><table class="m reftab"><thead><tr><th scope="col">Meter</th><th scope="col">Mean here</th><th scope="col">Mean SPICE</th><th scope="col">RMS here</th><th scope="col">RMS SPICE</th><th scope="col">RMS of the difference</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 // Warnings about the run's quality: too few steps per switching period, or a
@@ -669,7 +811,8 @@ function niceTicks(lo, hi, n) {
 // The traces, grid, annotation and logic rows: redrawn only when the view changes.
 function drawLayer(W, H, dpr) {
   const [a, b] = S.win;
-  const key = [W, H, dpr, a, b, [...S.shown].join(), S.showNaive, S.showPlecs, colours.ink].join('|');
+  const refs = activeRefs();
+  const key = [W, H, dpr, a, b, [...S.shown].join(), S.showNaive, refs.map((r) => r.key).join(), colours.ink].join('|');
   if (S.layer && S.layerKey === key) return;
   S.layerKey = key;
   S.layer ??= document.createElement('canvas');
@@ -688,10 +831,7 @@ function drawLayer(W, H, dpr) {
   const k0 = Math.max(0, Math.floor(a)), k1 = Math.min(S.run.steps - 1, Math.ceil(b));
   ctx.font = '12px Inter, sans-serif';
   ctx.textBaseline = 'middle';
-  const plecs = S.data.plecs && S.showPlecs && paramsAreDefault() ? S.data.plecs : null;
   const fs = S.data.fs;
-  const p0 = plecs ? Math.max(0, Math.floor((a / fs - plecs.t0) / plecs.dt)) : 0;
-  const p1 = plecs ? Math.min(plecs.n - 1, Math.ceil((b / fs - plecs.t0) / plecs.dt)) : -1;
 
   units.forEach((u, pi) => {
     const top = M.T + pi * (panelH + gap);
@@ -699,8 +839,12 @@ function drawLayer(W, H, dpr) {
     for (const t of shown.filter((t) => t.unit === u)) {
       series.push({ arr: t.get(S.run), color: t.color, i0: k0, i1: k1, at: (i) => i, per: 1 });
       if (S.showNaive && S.naiveRun) series.push({ arr: t.get(S.naiveRun), color: t.color, dash: true, i0: k0, i1: k1, at: (i) => i, per: 1 });
-      // PLECS samples on its own grid: per = its samples per simulation step
-      if (plecs && plecs.cols[t.name]) series.push({ arr: plecs.cols[t.name], color: t.color, dash: true, alpha: 0.8, i0: p0, i1: p1, at: (i) => (plecs.t0 + i * plecs.dt) * fs, per: 1 / (fs * plecs.dt) });
+      // a reference samples on its own grid: per = its samples per simulation step
+      for (const { ref, dash } of refs) {
+        if (!ref.cols[t.name]) continue;
+        const i0 = Math.max(0, Math.floor((a / fs - ref.t0) / ref.dt)), i1 = Math.min(ref.n - 1, Math.ceil((b / fs - ref.t0) / ref.dt));
+        series.push({ arr: ref.cols[t.name], color: t.color, dash, alpha: 0.8, i0, i1, at: (i) => (ref.t0 + i * ref.dt) * fs, per: 1 / (fs * ref.dt) });
+      }
     }
     let lo = Infinity, hi = -Infinity;
     for (const s of series) for (let i = s.i0; i <= s.i1; i++) {
@@ -735,7 +879,7 @@ function drawLayer(W, H, dpr) {
       ctx.strokeStyle = s.color;
       ctx.globalAlpha = s.alpha ?? 1;
       ctx.lineWidth = s.dash ? 1.6 : 1.8;
-      ctx.setLineDash(s.dash ? [5, 4] : []);
+      ctx.setLineDash(s.dash ? (Array.isArray(s.dash) ? s.dash : [5, 4]) : []);
       ctx.beginPath();
       const spp = ((b - a) / PW) * s.per;   // samples per pixel
       let first = true;
@@ -854,16 +998,14 @@ function drawScope() {
 // ------------------------------------------------------------------ readout
 function renderReadout(k) {
   const shown = S.traces.filter((t) => S.shown.has(t.name)).slice(0, 4);
-  const plecs = S.data.plecs && S.showPlecs && paramsAreDefault() ? S.data.plecs : null;
+  const refs = activeRefs();
   $('readout').innerHTML = shown.map((t) => {
     const v = t.get(S.run)[k];
     let sub = '';
     if (S.showNaive && S.naiveRun) sub = `keep-one rule: ${eng(t.get(S.naiveRun)[k], t.unit, 3)}`;
-    else if (plecs && plecs.cols[t.name]) {
-      // PLECS has its own sample grid: interpolate linearly at this step's time
-      const f = (k / S.data.fs - plecs.t0) / plecs.dt, i = Math.floor(f + 1e-9), w = Math.max(0, f - i);
-      const col = plecs.cols[t.name];
-      if (i >= 0 && i < plecs.n) sub = `PLECS: ${eng(i + 1 < plecs.n ? col[i] + w * (col[i + 1] - col[i]) : col[i], t.unit, 3)}`;
+    else {
+      sub = refs.map((r) => [r.name, refAt(r.ref, t.name, k)]).filter(([, v]) => v != null)
+        .map(([name, v]) => `${name}: ${eng(v, t.unit, 3)}`).join(' · ');
     }
     return `<div><small>${esc(t.label || t.name)}</small><div class="fig-num" style="color:${t.color}">${esc(eng(v, t.unit, 3))}</div>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
   }).join('');
@@ -1056,17 +1198,22 @@ async function check() {
 
 // Inside editor.html: show what the editor posts, and report this page's height
 // so the editor can size the frame. Messages: from the editor { type: 'show',
-// title, data, sch }; to it { type: 'ready' } and { type: 'height', height }.
+// title, data, sch }, { type: 'step-status', text } (building at a new step)
+// and { type: 'step-failed', text }; to it { type: 'ready' }, { type: 'height',
+// height } and { type: 'step', h } (the Time step menu).
 function embed() {
   document.documentElement.classList.add('embed');
   const parent = window.parent;
   addEventListener('message', (e) => {
     if (e.origin !== location.origin || e.source !== parent) return;
-    if (e.data?.type === 'step-failed' && S) { buildControls(); return; }   // the editor kept the old step
-    if (e.data?.type !== 'show') return;
+    const type = e.data?.type;
+    if (S && type === 'step-status') { clearTimeout(S.stepTimer); stepNote(e.data.text, e.data.done, e.data.total); return; }   // the editor is building
+    if (S && type === 'step-failed') { stepFailed(e.data.text || 'The step was not changed.'); return; }
+    if (type !== 'show') return;
     const { title, data, sch } = e.data;
     // the method stays; after a change of step also the sliders and playback
     const keep = !S ? {} : S.keepParams ? { method: S.method, params: S.params, play: S.playing } : { method: S.method };
+    if (S) clearTimeout(S.stepTimer);
     show(customExample({ title, data }), data, sch, keep);
   });
   // the body's own height (the document's would never shrink below the frame's)

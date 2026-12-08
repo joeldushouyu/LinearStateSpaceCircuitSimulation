@@ -2,7 +2,10 @@
 // starter circuit through the netlist, Python and web/sim.js, compared with
 // Python's own simulation of the same netlist (expect ~1e-15), and for a few
 // circuits every other integration method the viewer can switch to. The
-// lines are also left in window.__check.
+// starters that are also gallery examples are checked against the gallery's
+// netlist (circuits.py, in data/<id>.json): the same parts and values, wired
+// the same way. Those with more than 64 topologies skip the Python run (the
+// gallery's own ?check runs them). The lines are also left in window.__check.
 
 import { readSI } from './schematic.js';
 import { connect, toNetlist, switchFrequency } from './netlist.js';
@@ -111,6 +114,45 @@ const UNIT_CHECKS = [
 
 // circuits whose other integration methods are compared with Python too
 const METHOD_CHECKS = ['charge_sharing', 'transformer'];
+// starters drawn from the gallery's netlists (the editor's own buck, boost and
+// charge_sharing are different circuits from the gallery's)
+const GALLERY = ['interleaved_boost', 'flyback', 'fb_llc', 'dab', 'inverter_3ph'];
+
+// '' when two netlists are the same circuit up to node names: every element
+// (by name) has the same values and its nodes map one to one, ground to
+// ground. Resistors and capacitors may be turned around.
+export function sameCircuit(a, b) {
+  const parse = (lines) => new Map(lines.map((l) => {
+    const f = l.split(/,(?![^[]*\])/).map((x) => x.trim());
+    return [f[0], { nodes: [f[1], f[2]], rest: f.slice(3) }];
+  }));
+  const A = parse(a), B = parse(b);
+  if (A.size !== B.size) return `${A.size} elements, ${B.size} in the other`;
+  const same = (x, y) => x.length === y.length && x.every((v, i) => {
+    const p = Number(v), q = Number(y[i]);
+    return v === y[i] || (Number.isFinite(p) && Math.abs(p - q) <= 1e-12 * Math.max(Math.abs(p), Math.abs(q)));
+  });
+  const fwd = new Map([['0', '0']]), back = new Map([['0', '0']]);
+  const tie = (x, y) => (fwd.get(x) ?? y) === y && (back.get(y) ?? x) === x && (fwd.set(x, y), back.set(y, x), true);
+  // a few passes: an element joins once one of its nodes is placed (or none can be)
+  let left = [...A.keys()];
+  for (let pass = 0; left.length && pass < 50; pass++) {
+    left = left.filter((name) => {
+      const ea = A.get(name), eb = B.get(name);
+      if (!eb) throw new Error(`${name} is missing in the other netlist`);
+      if (!same(ea.rest, eb.rest)) throw new Error(`${name}: ${ea.rest.join(', ')} vs ${eb.rest.join(', ')}`);
+      const [a1, a2] = ea.nodes, [b1, b2] = eb.nodes;
+      const placed = fwd.has(a1) || fwd.has(a2);
+      if (!placed && pass < 49) return true;
+      const flip = /^[RC]/.test(name) && !/^(CCVS|CCCS)/.test(name);
+      const fits = (x, y) => (fwd.get(a1) ?? x) === x && (fwd.get(a2) ?? y) === y && (back.get(x) ?? a1) === a1 && (back.get(y) ?? a2) === a2;
+      if (fits(b1, b2)) { tie(a1, b1); tie(a2, b2); return false; }
+      if (flip && fits(b2, b1)) { tie(a1, b2); tie(a2, b1); return false; }
+      throw new Error(`${name} is wired differently (${a1}-${a2} vs ${b1}-${b2})`);
+    });
+  }
+  return '';
+}
 
 export async function check(out) {
   out.hidden = false;
@@ -126,6 +168,14 @@ export async function check(out) {
     const d = normalize(exampleDrawing(id));
     const { lines: netlist, problems } = toNetlist(d);
     if (!netlist) { lines.push(`${id}: ${problems.map((p) => p.text).join(' ')}`); continue; }
+    if (GALLERY.includes(id)) {
+      const gallery = await fetch(`data/${id}.json`).then((r) => r.json());
+      let r;
+      try { r = sameCircuit(netlist, gallery.netlist); } catch (err) { r = err.message; }
+      lines.push(`${r ? 'FAIL' : 'ok  '} ${id}: the drawing is the gallery's circuits.py netlist${r ? `: ${r}` : ''}`);
+      show();
+      if (d.parts.filter((p) => p.type === 'S' || p.type === 'D').length > 6) continue;
+    }
     const req = { netlist, fs: 1 / d.sim.h, end_time: d.sim.end, f_sw: switchFrequency(d), method: d.sim.method };
     const data = await python(req);
     if (data.error) { lines.push(`${id}: ${data.error}`); continue; }

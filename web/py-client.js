@@ -36,7 +36,8 @@ export function stopPython(reason = 'Stopped.') {
 // The loading message while Python is still loading, '' once it is ready.
 export const pythonLoading = () => booting;
 
-// Sends a request; onStatus(text) gets loading and progress messages.
+// Sends a request; onStatus(text, done, total) gets loading and progress
+// messages (done and total: topologies built so far, once building starts).
 // Resolves to the parsed result, rejects with the worker's error text.
 export function python(request, onStatus = () => {}) {
   startPython();
@@ -44,7 +45,7 @@ export function python(request, onStatus = () => {}) {
   return new Promise((resolve, reject) => {
     pending.set(id, (m) => {
       if (m.type === 'status') onStatus(m.text);
-      else if (m.type === 'progress') onStatus(`Building topology ${m.done} of ${m.total}…`);
+      else if (m.type === 'progress') onStatus(`Building topology ${m.done} of ${m.total}…`, m.done, m.total);
       else {
         pending.delete(id);
         if (m.type === 'result') resolve(JSON.parse(m.json)); else reject(new Error(m.text));

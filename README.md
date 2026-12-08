@@ -42,18 +42,29 @@ python -m pytest -q tests
 
 ## Browser gallery
 `web/` is a static page that simulates the example circuits in the browser from the same
-precomputed matrices (schematic, scope, the matrices of the active topology, PLECS overlay for the
-LLC). The Method menu switches the integration method: every method's `A_d`, `B_d` are exported
-with the data. The Time step menu loads the example built at 10, 20, 40 or 80 steps per switching
-period (`web/data/<id>.x<N>.json`; in the editor's results it builds the circuit again). Fewer than
-20 steps per period get a warning, and so does a method whose step grows a mode (an eigenvalue of
-`A_d` above 1 in a topology the run uses), graded by the growth over the longest stay there. It is deployed to GitHub Pages by `.github/workflows/pages.yml`. To regenerate the data
-and run it locally:
+precomputed matrices (schematic, scope, the matrices of the active topology). The examples run
+from a two-capacitor switch to a full-bridge LLC and a dual active bridge (256 topologies each), a
+three-phase inverter with an LC filter (9 states), a flyback with an RCD clamp and an interleaved
+boost. Every example is compared with SPICE: ngspice traces drawn dotted on the scope, and a
+table of every meter's mean, RMS and RMS difference. The half-bridge LLC also shows PLECS
+(dashed). The Method menu switches the integration method: every method's `A_d`, `B_d` are
+exported with the data. The Time step menu loads the example built at 10, 20, 40 or 80 steps per
+switching period (`web/data/<id>.x<N>.json`; in the editor's results it discretises the circuit
+again without deriving it). Fewer than 20 steps per period get a warning, and so does a method
+whose step grows a mode (an eigenvalue of `A_d` above 1 in a topology the run uses), graded by
+the growth over the longest stay there. It is deployed to GitHub Pages by
+`.github/workflows/pages.yml`. To regenerate the data and run it locally:
 ```bash
 python web/export_examples.py                # writes web/data/*.json and web/test/*.ref.json
+python web/spice_reference.py                # writes web/data/*.spice.json (needs ngspice)
 python -m http.server 8765 --directory web   # then open http://localhost:8765/?check
 ```
 `?check` compares the JavaScript step with the Python outputs (expect ~1e-15).
+`web/spice_reference.py` translates each netlist for ngspice: switches as 1 mΩ / 1 GΩ switches
+driven by the same PWM, diodes as a sharp exponential diode (about 15 mV forward), ammeters as
+0 V sources. SPICE places every edge at its exact time; this simulator puts it on the step grid,
+which is most of the remaining difference (the full-bridge LLC's output is 1 % below SPICE at
+40 steps per period and 0.2 % at 80, so it ships at 80).
 
 `web/editor.html` is a schematic editor: place R, L, C, sources, switches, diodes, meters,
 dependent sources and transformers, wire them and press Run. The repository's Python runs in the
@@ -64,7 +75,10 @@ the worker can fetch the Python modules:
 python -m http.server 8766                   # then open http://localhost:8766/web/editor.html
 ```
 `http://localhost:8766/web/editor.html?check` builds each editor example in Pyodide and compares
-it with a full `run_simulation`. File > Download netlist writes a `.cir` file that also runs natively:
+it with a full `run_simulation`, and checks that the five examples shared with the gallery are
+drawn exactly as their netlists in `circuits.py`. The editor builds up to 8 switches and diodes
+(256 topologies, about 20 s in the browser, with a progress bar); a change of time step reuses
+the derived matrices. File > Download netlist writes a `.cir` file that also runs natively:
 ```bash
 python main.py --netlist my_circuit.cir --plot
 ```

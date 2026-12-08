@@ -7,7 +7,8 @@ reference.  web/test/<id>.ref.json holds the Python outputs, which
 web/index.html?check compares against.  The page's "Steps per period" menu
 loads web/data/<id>.x<N>.json: the same example built at N steps per
 switching period (without the PLECS reference, which the page takes from
-<id>.json).
+<id>.json). The SPICE references (web/data/<id>.spice.json) come from
+web/spice_reference.py.
 
     python web/export_examples.py            # from the repository root
 """
@@ -22,7 +23,8 @@ ROOT = os.path.dirname(WEB)
 sys.path[:0] = [ROOT, WEB]
 
 from circuit_data import build_module, page_data   # noqa: E402
-from circuits import Circuit, boost, buck, half_bridge_llc   # noqa: E402
+from circuits import (Circuit, boost, buck, dab, fb_llc, flyback, half_bridge_llc,   # noqa: E402
+                      interleaved_boost, inverter_3ph)
 from Simulation import run_simulation   # noqa: E402
 
 OUT = WEB
@@ -49,12 +51,20 @@ LLC_PLECS = {"Vmout": "VMout", "Vp": "VMp", "VC1": "VMC1", "AML1": "AML1",
 
 # id, circuit, oversampling, PLECS reference and its meter map.  The LLC runs at
 # 40 steps per period: at 20 the on-grid diode turn-off leaves a +-1.4 V ripple
-# that PLECS (which locates events inside the step) does not show.
+# that PLECS (which locates events inside the step) does not show.  The
+# full-bridge LLC needs 80 for the same reason (0.2 % from SPICE; 1 % at 40).
+# The flyback's clamp diode conducts for about 0.2 us: 100 steps per period.
+# Every example also has a SPICE reference (web/spice_reference.py).
 EXAMPLES = [
     ("charge_sharing", charge_sharing(), 50, None, None),
     ("buck", buck(), 20, None, None),
     ("boost", boost(), 20, None, None),
     ("half_bridge_llc", half_bridge_llc(), 40, "csv_data/half-bridge-llc-plec-x20.csv", LLC_PLECS),
+    ("fb_llc", fb_llc(), 80, None, None),
+    ("dab", dab(), 40, None, None),
+    ("inverter_3ph", inverter_3ph(), 200, None, None),
+    ("flyback", flyback(), 100, None, None),
+    ("interleaved_boost", interleaved_boost(), 40, None, None),
 ]
 
 
@@ -66,7 +76,7 @@ def export(ex_id, c: Circuit, oversample, plecs_csv, plecs_map):
     fs = c.switch_frequency * oversample
     ss = run_simulation(c.netlist, c.end_time, fs, supress_inconsistency=c.supress_inconsistency,
                         integration_method=c.integration_method, show_progress=False)
-    data = page_data(ss, c.netlist, c.end_time, c.switch_frequency, naive=True)
+    data = page_data(ss, c.netlist, c.end_time, c.switch_frequency, naive=ex_id == "charge_sharing")
     n_x, n_u, n_y = ss.state_number(), ss.input_number(), ss.output_number()
 
     plecs = None
@@ -98,7 +108,7 @@ def export(ex_id, c: Circuit, oversample, plecs_csv, plecs_map):
         ss_n = build_module(c.netlist, c.switch_frequency * n, c.integration_method,
                             supress_inconsistency=c.supress_inconsistency)
         variant = {"id": ex_id, "name": c.name, "oversample": n, "oversamples": options,
-                   "oversample_default": oversample, **page_data(ss_n, c.netlist, c.end_time, c.switch_frequency, naive=True), "plecs": None}
+                   "oversample_default": oversample, **page_data(ss_n, c.netlist, c.end_time, c.switch_frequency, naive=ex_id == "charge_sharing"), "plecs": None}
         with open(os.path.join(OUT, "data", f"{ex_id}.x{n}.json"), "w") as f:
             json.dump(variant, f, separators=(",", ":"))
         print(f"  x{n}: {variant['steps']} steps")

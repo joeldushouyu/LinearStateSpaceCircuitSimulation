@@ -355,6 +355,31 @@ class StateSpaceSimulationModule(SimulationModule):
             self.switch_state[i] = bool(ele.initial_switch_state)
         self.iterative_all_possible_switch_scenarion(progress)
 
+    def set_step(self, iteration_frequency: float, integration_method: str | None = None):
+        """Change the time step (and optionally the method) of the topologies
+        already built, without deriving them again.
+
+        Only the discretised A_d, B_d (the state rows of the folded step) and
+        the one-step-ahead diode rows of C1_DSW depend on h; the reset, the
+        outputs and the impulse rows do not.  The result equals a fresh build
+        at the new step.  Topologies loaded from an .h5 file lack the
+        continuous matrices and cannot be changed.
+        """
+        self.iteration_frequency = iteration_frequency
+        if integration_method is not None:
+            self.integration_method = integration_method
+        h = 1.0 / iteration_frequency
+        n_x, d = self.state_number(), self.diode_number()
+        for key, t in self.M_cache.items():
+            if t.A is None:
+                raise ValueError(f"topology {key!r} was loaded from a file; build it again to change the step")
+            t.A_d, t.B_d = discretize(t.A, t.B, h, self.integration_method)
+            t.A_B_C_D_nonimp_C_D_imp[:n_x, :n_x] = t.A_d @ t.J
+            t.A_B_C_D_nonimp_C_D_imp[:n_x, n_x:] = t.A_d @ t.K + t.B_d
+            if d and t.diode_y_index is not None:
+                rows = [t.diode_y_index[k] for k in range(d)]
+                t.C1_DSW[2 * d:] = self._ahead_rows(t.C[rows, :], t.D[rows, :], t.A, t.B, t.J, t.K, h)
+
     def swap_col_and_update(self, label_to_Swap: list[str], assert_no_cache=False):
         for lab in label_to_Swap:
             self.network_matrix.swap_M_matrix_columns(lab)
@@ -438,8 +463,6 @@ class StateSpaceSimulationModule(SimulationModule):
         d, n_x, n_u = self.diode_number(), self.state_number(), self.input_number()
         rows = [diode_y_index[k] for k in range(d)]
         C1_sw, C_sw, D_sw = C1_final[rows, :], C_full[rows, :], D_full[rows, :]
-        Cz = C_sw + h * C_sw @ A_red
-        Dz = D_sw + h * C_sw @ B_red
         out = np.zeros((3 * d, n_x + n_u))
         # The impulse rows decide diodes by sign, and many of their entries are
         # exactly zero in exact arithmetic (J = I on the states the reset does
@@ -464,9 +487,15 @@ class StateSpaceSimulationModule(SimulationModule):
         out[0:d, n_x:] = imp_u
         out[d:2 * d, :n_x] = C_sw @ J
         out[d:2 * d, n_x:] = C_sw @ K + D_sw
-        out[2 * d:, :n_x] = Cz @ J
-        out[2 * d:, n_x:] = Cz @ K + Dz
+        out[2 * d:] = self._ahead_rows(C_sw, D_sw, A_red, B_red, J, K, h)
         return out
+
+    @staticmethod
+    def _ahead_rows(C_sw, D_sw, A, B, J, K, h) -> npt.NDArray:
+        """The forward-Euler diode prediction one step ahead, on [x; u]."""
+        Cz = C_sw + h * C_sw @ A
+        Dz = D_sw + h * C_sw @ B
+        return np.hstack([Cz @ J, Cz @ K + Dz])
 
     def _form_ABCD(self, A_d, B_d, C_nonimp, D_nonimp, C_imp, D_imp, J, K) -> npt.NDArray:
         """Rows applied to [x; u] (x = state before the reset):

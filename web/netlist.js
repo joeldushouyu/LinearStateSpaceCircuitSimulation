@@ -129,7 +129,7 @@ function check(drawing, conn) {
   if (!parts.some((p) => PARTS[p.type].independent)) err('Add a voltage or current source: without one every value stays 0.');
   if (!parts.some((p) => PARTS[p.type].meter)) err('Add a voltmeter or an ammeter: the meters are what the scope shows.');
   const nSwitch = parts.filter((p) => branch(p) === 'switch' || branch(p) === 'diode').length;
-  if (nSwitch > 7) err(`${nSwitch} switches and diodes means ${2 ** nSwitch} topologies to build; the page allows up to 7 (128).`);
+  if (nSwitch > 8) err(`${nSwitch} switches and diodes means ${2 ** nSwitch} topologies to build; the page allows up to 8 (256, about 20 s to build in the browser).`);
 
   // wiring
   if (!drawing.parts.some((p) => p.type === 'GND')) err('Add a ground: one node has to be 0 V.');

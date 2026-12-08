@@ -116,6 +116,8 @@ footer{color:var(--mute);font-size:14px}
 .schem text.glyph{font:600 15px Inter,sans-serif;stroke:none}
 /* index.html?embed, inside editor.html */
 .quality{margin:10px 0;padding:10px 14px;border-radius:10px;border:2px solid var(--accent);background:var(--accent-soft);color:var(--ink);font-weight:500}
+.refs{margin-top:10px}.refs summary{cursor:pointer;font-weight:500}.reftab th[scope=row]{text-align:left;font-weight:500}.reftab tr.big td:last-child{color:var(--accent);font-weight:600}
+.step-note{margin:0}.step-note progress{width:90px;vertical-align:middle;accent-color:var(--accent)}.step-note:empty{display:none}
 .quality.mild{border-width:1px;border-color:var(--line);background:var(--panel);font-weight:400}
 .quality p{margin:0}.quality p+p{margin-top:6px}
 .embed .top,.embed footer,.embed #how{display:none}
