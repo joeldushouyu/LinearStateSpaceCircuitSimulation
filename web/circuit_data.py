@@ -8,7 +8,10 @@ get the same matrices from the same code.
 The JSON holds the netlist, labels, PWM and source settings, and for every
 switch/diode state the matrices the C++/NPU code steps with (C1_DSW,
 A_B_C_D_nonimp_C_D_imp) plus the ones shown on the page (A, B, J, K, A_d, B_d,
-eigenvalues).  web/sim.js steps it.
+eigenvalues).  web/sim.js steps it.  "discrete" holds A_d, B_d for every
+integration method (util.INTEGRATION_METHODS), so the pages can switch the
+method without deriving anything again: only the state rows of the step
+change, x[k+1] = A_d (J x + K u) + B_d u.
 """
 import json
 import math
@@ -19,6 +22,7 @@ import sympy as sp
 from Element import Capacitor, Diode, ExternalSwitch, Voltmeter
 from FormNetworkMatrix import system_realization
 from Simulation import StateSpaceSimulationModule, run_simulation
+from util import INTEGRATION_METHODS, discretize
 
 # The editor refuses runs longer than this (web/sim.js keeps every step of
 # every output and state in memory).
@@ -64,6 +68,33 @@ def naive_projection(t, net) -> np.ndarray:
     P = np.zeros_like(J)
     P[:, ind] = R
     return P
+
+
+def step_growth(Ad: np.ndarray, n_dep: int) -> float:
+    """Largest |eigenvalue| of A_d over the independent states: above 1 the
+    step makes errors grow (the method is unstable at this h).  Each dependent
+    state adds a zero column to A, so an eigenvalue 1 to A_d; those are left out."""
+    if not Ad.size:
+        return 0.0
+    ev = np.linalg.eigvals(Ad)
+    if n_dep:
+        ev = ev[np.argsort(np.abs(ev - 1.0))][n_dep:]
+    return float(np.abs(ev).max(initial=0.0))
+
+
+def discrete_steps(t, h: float) -> dict:
+    """{method: {"Ad", "Bd", "growth"}} for every integration method; a method
+    that fails for this topology is left out."""
+    out = {}
+    n_dep = len(t.dependent_state_labels)
+    for name in INTEGRATION_METHODS:
+        try:
+            Ad, Bd = discretize(t.A, t.B, h, name)
+        except (np.linalg.LinAlgError, ValueError, ArithmeticError):
+            continue
+        if np.isfinite(Ad).all() and np.isfinite(Bd).all():
+            out[name] = {"Ad": mat(Ad), "Bd": mat(Bd), "growth": step_growth(Ad, n_dep)}
+    return out
 
 
 def mat(a) -> list:
@@ -136,6 +167,7 @@ def page_data(ss: StateSpaceSimulationModule, netlist: list[str], end_time: floa
             "Ad": mat(t.A_d), "Bd": mat(t.B_d), "Cy": mat(Cy), "Dy": mat(Dy),
             "eig": [[float(z.real), float(z.imag)] for z in ev],
             "independent": t.independent_state_labels, "dependent": t.dependent_state_labels,
+            "discrete": discrete_steps(t, 1.0 / fs),
         }
         if naive:
             J0 = naive_projection(t, net)

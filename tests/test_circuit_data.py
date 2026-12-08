@@ -101,3 +101,20 @@ def test_editor_modules_need_only_what_pyodide_loads():
         )
         r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, cwd=tmp)
     assert r.returncode == 0, r.stderr
+
+
+def test_every_method_ships_its_step():
+    """discrete[method] is util.discretize of the topology's A, B; the default
+    method's entry is the A_d, B_d the run uses.  Forward Euler on an undamped
+    LC with a large step is flagged as growing."""
+    from util import INTEGRATION_METHODS, discretize
+    import numpy as np
+    net = ["V1, N1, 0, 1, 0", "AM1, N1, N2", "L1, N2, N3, 1e-3", "C1, N3, 0, 1e-6", "VM1, N3, 0"]
+    data = json.loads(editor_json(request(net, fs=2e4, end_time=1e-3)))
+    t = data["topologies"][""]
+    assert sorted(t["discrete"]) == sorted(INTEGRATION_METHODS)
+    assert t["discrete"]["zoh"]["Ad"] == t["Ad"] and t["discrete"]["zoh"]["Bd"] == t["Bd"]
+    Ad, _ = discretize(np.array(t["A"]), np.array(t["B"]), 1 / 2e4, "trapezoid")
+    assert np.array_equal(Ad, np.array(t["discrete"]["trapezoid"]["Ad"]))
+    growth = {m: v["growth"] for m, v in t["discrete"].items()}
+    assert growth["forward_euler"] > 1.1 and abs(growth["zoh"] - 1) < 1e-9 and growth["backward_euler"] < 1

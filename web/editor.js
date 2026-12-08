@@ -6,7 +6,7 @@
 import { PARTS, PALETTE, pinPoints, partSymbols, nextName } from './parts.js';
 import { connect, toNetlist, toSchematic, suggestSim, switchFrequency } from './netlist.js';
 import { drawPart, drawGround, drawWire, svgEl, eng, formatSI, readSI, U } from './schematic.js';
-import { METHOD_NAMES } from './sim.js';
+import { METHOD_NAMES, MIN_STEPS_PER_PERIOD } from './sim.js';
 import { exampleDrawing, EXAMPLE_TITLES } from './editor-examples.js';
 import { normalize, portable, newId, pack, unpack, fileStem, netlistFile, download } from './drawing-io.js';
 import { python, startPython, stopPython, pythonLoading } from './py-client.js';
@@ -34,6 +34,19 @@ const allNames = () => new Set(doc.parts.map((p) => p.name));
 const findPart = (id) => doc.parts.find((p) => p.id === id);
 // as circuit_data.editor_json computes it: ceil(end_time * fs) with fs = 1 / h
 const stepCount = () => Math.ceil(doc.sim.end * (1 / doc.sim.h));
+// steps per switching period, null without switches
+const stepsPerPeriod = () => (switchFrequency(doc) ? 1 / (switchFrequency(doc) * doc.sim.h) : null);
+
+// The netlist's problems plus the run settings': too many steps (an error),
+// too few steps per switching period (a warning: the run still goes ahead).
+function runProblems() {
+  const { lines, problems } = toNetlist(doc);
+  const steps = stepCount(), spp = stepsPerPeriod();
+  if (steps > MAX_STEPS) problems.push({ level: 'error', text: `${steps.toLocaleString('en')} steps; the page allows ${MAX_STEPS.toLocaleString('en')}. Use a longer time step or a shorter end time (Run settings, with nothing selected).`, ids: [] });
+  if (spp && spp < MIN_STEPS_PER_PERIOD) problems.push({ level: 'warning', text: lowStepsText(spp), ids: [] });
+  return { lines: problems.some((p) => p.level === 'error') ? null : lines, problems };
+}
+const lowStepsText = (spp) => `Only ${+spp.toPrecision(3)} steps per switching period; at least ${MIN_STEPS_PER_PERIOD} are recommended. The switching instants snap to a coarse time grid, so ripple, averages and diode timing can be far off. It still runs; for trustworthy results use a time step of ${eng(1 / (MIN_STEPS_PER_PERIOD * switchFrequency(doc)), 's')} or less (Run settings).`;
 const status = (text) => { $('status').textContent = text; };
 
 // Merges collinear runs and drops zero-length segments and empty wires.
@@ -643,17 +656,19 @@ function renderInspector() {
     box.append(field('Title', title, 'title'));
     box.append(h('Run settings'));
     const derived = Object.assign(document.createElement('div'), { className: 'derived' });
+    const low = Object.assign(document.createElement('p'), { className: 'low-steps' });
     refreshInspector = () => {
-      const steps = stepCount();
-      const f = switchFrequency(doc);
-      derived.textContent = `${steps.toLocaleString('en')} steps${f ? `, ${+(1 / (f * doc.sim.h)).toPrecision(3)} per switching period` : ''}${steps > MAX_STEPS ? ` (the page allows ${MAX_STEPS.toLocaleString('en')})` : ''}.`;
+      const steps = stepCount(), spp = stepsPerPeriod();
+      derived.textContent = `${steps.toLocaleString('en')} steps${spp ? `, ${+spp.toPrecision(3)} per switching period` : ''}${steps > MAX_STEPS ? ` (the page allows ${MAX_STEPS.toLocaleString('en')})` : ''}.`;
+      low.hidden = !(spp && spp < MIN_STEPS_PER_PERIOD);
+      low.textContent = low.hidden ? '' : `⚠ ${lowStepsText(spp)}`;
     };
     refreshInspector();
     const positive = (v) => (v > 0 ? '' : 'must be above 0');
     box.append(numberInput('End time', 'end', doc.sim.end, 's', (v) => edit(() => { doc.sim.end = v; }), positive));
     box.append(numberInput('Time step h', 'h', doc.sim.h, 's', (v) => edit(() => { doc.sim.h = v; }), positive));
-    box.append(derived);
-    box.append(selectInput('Discretisation', 'method', Object.entries(METHOD_NAMES), doc.sim.method, (v) => edit(() => { doc.sim.method = v; })));
+    box.append(derived, low);
+    box.append(selectInput('Method (the results can switch it too)', 'method', Object.entries(METHOD_NAMES), doc.sim.method, (v) => edit(() => { doc.sim.method = v; })));
     const sug = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: 'Suggest from the parts' });
     sug.dataset.key = 'suggest';
     sug.title = '40 steps per switching period and 40 periods; or 200 steps per sine period and 5 periods';
@@ -674,7 +689,7 @@ function renameMeter(part, name) {
 
 let problemsShown = '';   // what the list shows, so it is rebuilt (and announced) only when it changes
 function updateProblems(problems) {
-  lastProblems = problems ?? (showProblems ? toNetlist(doc).problems : []);
+  lastProblems = problems ?? (showProblems ? runProblems().problems : []);
   const list = showProblems ? lastProblems : [];
   const sig = JSON.stringify(list.map((pr) => [pr.level, pr.text, pr.ids]));
   if (sig === problemsShown) return;
@@ -682,7 +697,7 @@ function updateProblems(problems) {
   const box = $('problems');
   box.replaceChildren();
   if (!list.length) return;
-  box.append(Object.assign(document.createElement('h2'), { textContent: 'To fix before running' }));
+  box.append(Object.assign(document.createElement('h2'), { textContent: list.some((pr) => pr.level === 'error') ? 'To fix before running' : 'Check before trusting the results' }));
   const ul = document.createElement('ul');
   for (const pr of list) {
     const li = document.createElement('li');
@@ -726,12 +741,10 @@ function setRunning(on) {
 async function run() {
   if (running) return;
   showProblems = true;
-  const { lines, problems } = toNetlist(doc);
-  const steps = stepCount();
-  if (lines && steps > MAX_STEPS) problems.push({ level: 'error', text: `${steps.toLocaleString('en')} steps; the page allows ${MAX_STEPS.toLocaleString('en')}. Use a longer time step or a shorter end time (Run settings, with nothing selected).`, ids: [] });
+  const { lines, problems } = runProblems();
   updateProblems(problems);
   render();
-  if (!lines || steps > MAX_STEPS) { status('Fix the problems in the list first.'); return; }
+  if (!lines) { status('Fix the problems in the list first.'); return; }
   setRunning(true);
   status(pythonLoading() || 'Building the matrices…');
   const t0 = performance.now();

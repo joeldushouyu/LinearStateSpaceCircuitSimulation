@@ -79,7 +79,8 @@
       <li>Keys: R rotate, W wire, G ground, F fit, Enter place (in the canvas), arrows move the selected part, Delete remove, Esc stop or deselect, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+Enter run. Values take SI prefixes (4.7µ, 10k, 1meg); M is mega and m is milli.</li>
       <li>Ideal switches and diodes; linear R, L, C, coupled inductors (k below 1) and controlled sources. A diode gets a voltmeter and an ammeter added for its decision (VM_D1, AM_D1).</li>
       <li>Every switch and diode state is built before the run: n switches and diodes give 2<sup>n</sup> models. The page allows up to 7.</li>
-      <li>Switching instants land on the step grid, so pick a time step well below the switching period (Run settings, with nothing selected).</li>
+      <li>Switching instants land on the step grid, so pick a time step well below the switching period (Run settings, with nothing selected): at least 20 steps per period. Fewer still run, with a warning.</li>
+      <li>The results can switch the integration method (exact zero-order hold, trapezoidal, backward Euler, Radau IIA, Padé, forward Euler): every method's step matrices are built with the rest, so nothing is derived again. A method that is unstable at the chosen step is flagged.</li>
       <li>From a clone: run <code>python -m http.server</code> in the repository root and open <code>/web/editor.html</code>; Python still comes from the Pyodide CDN (jsDelivr, a pinned version). <i>File → Download netlist</i> writes a file that <code>python main.py --netlist file.cir</code> runs natively (CSV, plots, and <code>--h5</code> for the C++/NPU code).</li>
     </ul>
   </section>

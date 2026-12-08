@@ -115,6 +115,8 @@ footer{color:var(--mute);font-size:14px}
 /* parts added for the editor's circuits */
 .schem text.glyph{font:600 15px Inter,sans-serif;stroke:none}
 /* index.html?embed, inside editor.html */
+.quality{margin:10px 0;padding:10px 14px;border-radius:10px;border:2px solid var(--accent);background:var(--accent-soft);color:var(--ink);font-weight:500}
+.quality p{margin:0}.quality p+p{margin-top:6px}
 .embed .top,.embed footer,.embed #how{display:none}
 .embed body{background:var(--bg)}
 .embed main{padding:0}

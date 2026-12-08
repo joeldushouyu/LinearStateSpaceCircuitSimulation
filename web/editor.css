@@ -45,7 +45,9 @@
 .field .err,.field .reads{font-size:12px;color:var(--bad);min-height:0}
 .field .reads{color:var(--mute)}
 .field .err:empty,.field .reads:empty{display:none}
-.field .derived{font-size:12px;color:var(--mute)}
+.inspector .derived{font-size:12px;color:var(--mute)}
+.low-steps{margin:0 0 8px;padding:8px 10px;border-radius:8px;border:2px solid var(--accent);background:var(--accent-soft);font-size:13px;font-weight:500}
+.low-steps[hidden]{display:none}
 .problems:empty{display:none}
 .problems ul{margin:0;padding-left:18px;font-size:13px}
 .problems li{margin-bottom:6px}

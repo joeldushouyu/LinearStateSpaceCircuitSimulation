@@ -1,11 +1,12 @@
 // editor.html?check: unit checks of the editor's pure modules, then every
 // starter circuit through the netlist, Python and web/sim.js, compared with
-// Python's own simulation of the same netlist (expect ~1e-15). The lines are
-// also left in window.__check.
+// Python's own simulation of the same netlist (expect ~1e-15), and for a few
+// circuits every other integration method the viewer can switch to. The
+// lines are also left in window.__check.
 
 import { readSI } from './schematic.js';
 import { connect, toNetlist, switchFrequency } from './netlist.js';
-import { prepare, simulate, worstDifference, isDiodeMeter } from './sim.js';
+import { prepare, simulate, worstDifference, isDiodeMeter, methodsOf } from './sim.js';
 import { exampleDrawing, EXAMPLE_TITLES } from './editor-examples.js';
 import { normalize } from './drawing-io.js';
 import { python } from './py-client.js';
@@ -108,6 +109,9 @@ const UNIT_CHECKS = [
   }],
 ];
 
+// circuits whose other integration methods are compared with Python too
+const METHOD_CHECKS = ['charge_sharing', 'transformer'];
+
 export async function check(out) {
   out.hidden = false;
   const lines = [];
@@ -134,6 +138,13 @@ export async function check(out) {
     const mean = tail.reduce((a, v) => a + v, 0) / tail.length;
     lines.push(`${id}: ${Object.keys(data.topologies).length} topologies, ${run.steps} steps, worst relative difference ${worst.toExponential(2)} (${where}); ${data.outputs[m].name} mean over the last fifth ${eng(mean, data.outputs[m].unit, 4)}`);
     show();
+    if (!METHOD_CHECKS.includes(id)) continue;
+    for (const method of methodsOf(data).slice(1)) {
+      const other = simulate(prepare(data, method));
+      const r = worstDifference(data.outputs, other, await python({ ...req, method, reference: true }));
+      lines.push(`${id} ${method}: worst relative difference ${r.worst.toExponential(2)} (${r.where})`);
+      show();
+    }
   }
   show();
   window.__check = lines;

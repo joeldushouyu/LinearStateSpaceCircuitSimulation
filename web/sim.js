@@ -13,6 +13,11 @@ export const METHOD_NAMES = {
   radau: 'Radau IIA', pade03: 'Padé (0,3)', pade02: 'Padé (0,2)', forward_euler: 'forward Euler',
 };
 
+// Fewer steps than this per switching period: the switching instants land on
+// a coarse grid, and ripple, averages and diode timing can be far off. The
+// pages warn below it (they still run).
+export const MIN_STEPS_PER_PERIOD = 20;
+
 // The voltmeter and ammeter added for each diode's decision (parts.js D: VM_D1, AM_D1).
 export const isDiodeMeter = (name) => /^(VM|AM)_/.test(name);
 
@@ -32,20 +37,40 @@ export function worstDifference(outputs, run, ref) {
   return { worst, where };
 }
 
-export function prepare(data) {
+// The integration methods every topology of data has matrices for (data.method first).
+export function methodsOf(data) {
+  const all = Object.values(data.topologies).map((t) => Object.keys(t.discrete ?? {}));
+  const common = Object.keys(METHOD_NAMES).filter((m) => all.every((ms) => ms.includes(m)));
+  return [data.method, ...common.filter((m) => m !== data.method)];
+}
+
+// The model web/sim.js steps. method (default: the one the data was built
+// with) picks A_d, B_d from data.topologies[*].discrete; only the state rows
+// of the folded step change: [A_d J, A_d K + B_d] (Simulation._form_ABCD).
+export function prepare(data, method = data.method) {
   const nx = data.states.length, nu = data.sources.length, ny = data.outputs.length;
   const d = data.diode_index.length;
+  const ncol = nx + nu;
   const topo = {};
   for (const [key, t] of Object.entries(data.topologies)) {
+    const own = method === data.method;
+    const step = own ? t : t.discrete[method];
+    const ABCD = flat(t.ABCD), J = flat(t.J), K = flat(t.K), Ad = flat(step.Ad), Bd = flat(step.Bd);
+    if (!own) {
+      for (let r = 0; r < nx; r++) {
+        for (let j = 0; j < ncol; j++) {
+          let acc = j < nx ? 0 : Bd[r * nu + j - nx];
+          for (let k = 0; k < nx; k++) acc += Ad[r * nx + k] * (j < nx ? J[k * nx + j] : K[k * nu + j - nx]);
+          ABCD[r * ncol + j] = acc;
+        }
+      }
+    }
     topo[key] = {
-      key,
-      C1: flat(t.C1_DSW), ABCD: flat(t.ABCD),
-      Ad: flat(t.Ad), Bd: flat(t.Bd), Cy: flat(t.Cy), Dy: flat(t.Dy),
-      J: flat(t.J), K: flat(t.K),
+      key, C1: flat(t.C1_DSW), ABCD, Ad, Bd, Cy: flat(t.Cy), Dy: flat(t.Dy), J, K,
       J0: t.J0 && flat(t.J0), K0: t.K0 && flat(t.K0),   // gallery comparison reset only
     };
   }
-  return { data, nx, nu, ny, d, topo, keys: Object.keys(data.topologies) };
+  return { data, method, nx, nu, ny, d, topo, keys: Object.keys(data.topologies) };
 }
 
 // Python's round(): halves go to the even neighbour.

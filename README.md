@@ -43,7 +43,9 @@ python -m pytest -q tests
 ## Browser gallery
 `web/` is a static page that simulates the example circuits in the browser from the same
 precomputed matrices (schematic, scope, the matrices of the active topology, PLECS overlay for the
-LLC). It is deployed to GitHub Pages by `.github/workflows/pages.yml`. To regenerate the data
+LLC). The Method menu switches the integration method: every method's `A_d`, `B_d` are exported
+with the data, and a method that is unstable at the step (or fewer than 20 steps per switching
+period) gets a warning. It is deployed to GitHub Pages by `.github/workflows/pages.yml`. To regenerate the data
 and run it locally:
 ```bash
 python web/export_examples.py                # writes web/data/*.json and web/test/*.ref.json

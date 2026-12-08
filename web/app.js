@@ -1,4 +1,4 @@
-import { prepare, simulate, cost, METHOD_NAMES, isDiodeMeter, worstDifference } from './sim.js';
+import { prepare, simulate, cost, METHOD_NAMES, MIN_STEPS_PER_PERIOD, methodsOf, isDiodeMeter, worstDifference } from './sim.js';
 import { drawSchematic, eng, SCHEMATICS } from './schematic.js';
 
 // view: default window in seconds (null = whole run); compare: comparison on at load
@@ -69,7 +69,7 @@ function load(id) {
   return cache[id];
 }
 
-// Link parameters, e.g. ?zoom=0,60e-6&speed=slow&compare=1&t=20e-6&play=0#charge_sharing
+// Link parameters, e.g. ?zoom=0,60e-6&speed=slow&compare=1&t=20e-6&play=0&method=trapezoid#charge_sharing
 function linkParams() {
   const q = new URLSearchParams(location.search);
   const zoom = q.get('zoom')?.split(',').map(Number);
@@ -79,6 +79,7 @@ function linkParams() {
     compare: q.has('compare') ? q.get('compare') !== '0' : null,
     t: q.has('t') ? +q.get('t') : null,
     play: q.has('play') ? q.get('play') !== '0' : null,
+    method: q.get('method'),
   };
 }
 
@@ -165,8 +166,9 @@ function show(ex, data, sch, link = {}) {
   $('ex-blurb').textContent = ex.blurb;
   document.querySelector('.bench').style.setProperty('--left', ex.wide ? '1.2fr' : '1fr');
   document.querySelector('.bench').classList.toggle('wide', !!ex.wide);
+  const method = methodsOf(data).includes(link.method) ? link.method : data.method;
   S = {
-    ex, data, model: prepare(data), traces: traces(ex, data),
+    ex, data, method, model: prepare(data, method), traces: traces(ex, data),
     shown: new Set(ex.show),
     params: { duty: {}, fsw: null, srcScale: 1 },
     showNaive: link.compare ?? !!ex.compare, showPlecs: !!ex.plecs,
@@ -242,6 +244,29 @@ function buildControls() {
     S.sliders.push(() => { inp.value = value; set(+value, false); });
   };
   const { data, ex } = S;
+  const methods = methodsOf(data);
+  if (methods.length > 1) {
+    // the step matrices of every method are precomputed: switching only swaps A_d, B_d
+    const l = Object.assign(document.createElement('label'), { htmlFor: 'method', textContent: 'Method' });
+    const sel = Object.assign(document.createElement('select'), { id: 'method', className: 'btn method' });
+    for (const m of methods) sel.append(new Option(`${METHOD_NAMES[m] ?? m}${m === data.method ? ' (default)' : ''}`, m, false, m === S.method));
+    const choose = (m) => {
+      S.method = m;
+      sel.value = m;
+      S.model = prepare(data, m);
+      if (!EMBED) {
+        const q = new URLSearchParams(location.search);
+        if (m === data.method) q.delete('method'); else q.set('method', m);
+        history.replaceState(null, '', `${q.size ? `?${q}` : location.pathname}${location.hash}`);
+      }
+    };
+    sel.addEventListener('change', () => { choose(sel.value); rerun(); });
+    const wrap = document.createElement('div');
+    wrap.className = 'slider';
+    wrap.append(sel);
+    c.append(l, wrap);
+    S.sliders.push(() => choose(data.method));
+  }
   for (const name of ex.duty || []) {
     const sw = data.switches.find((s) => s.name === name);
     add(`duty-${name}`, `${name} duty`, 0.05, 0.95, 0.01, sw.duty, (v) => `${Math.round(v * 100)} %`, (v) => {
@@ -267,7 +292,7 @@ function buildControls() {
   }
   const reset = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: 'Reset values' });
   reset.addEventListener('click', () => { for (const r of S.sliders) r(); rerun(); });
-  const note = Object.assign(document.createElement('span'), { className: 'note', textContent: 'Same matrices, new switching pattern and input: nothing is re-derived.' });
+  const note = Object.assign(document.createElement('span'), { className: 'note', textContent: 'Same matrices, new method, switching pattern or input: nothing is re-derived.' });
   note.style.margin = '0';
   const row = document.createElement('div');
   row.className = 'row';
@@ -346,10 +371,33 @@ function updateNotes() {
       let a = 0, n = 0;
       for (let k = 0; k < S.run.steps; k++) if (k / S.data.fs >= T - 1e-3) { a += S.run.y[i][k]; n++; }
       const ours = a / n, ref = plecsMean('VMout', T - 1e-3, T);
-      if (ref != null) note = `Mean output voltage over the last 1 ms: ${ours.toFixed(2)} V here, ${ref.toFixed(2)} V in PLECS (${(((ours - ref) / ref) * 100).toFixed(2)} %). ${note}`;
+      const num = (v) => (Math.abs(v) < 1e5 ? v.toFixed(2) : v.toExponential(2));   // a blown-up run stays readable
+      if (ref != null) note = `Mean output voltage over the last 1 ms: ${num(ours)} V here, ${ref.toFixed(2)} V in PLECS (${num(((ours - ref) / ref) * 100)} %). ${note}`;
     } else if (!ok) note = `PLECS was run at 100 kHz and 1000 V; reset the values to compare. ${note}`;
   }
   $('scope-note').textContent = note;
+  updateQuality(spp);
+}
+
+// Warnings about the run's quality: too few steps per switching period, or a
+// method that is unstable at this step in a topology the run uses.
+function updateQuality(spp) {
+  const out = [];
+  if (spp && spp < MIN_STEPS_PER_PERIOD) {
+    out.push(`Only ${+spp.toFixed(1)} steps per switching period (at least ${MIN_STEPS_PER_PERIOD} recommended). The switching instants snap to a coarse time grid, so ripple, averages and diode timing can be far off.${S.ex.id === 'custom' ? ' Use a smaller time step in the editor\'s Run settings.' : ' Lower the switching frequency for trustworthy results.'}`);
+  }
+  let growth = 0, where = null;
+  S.model.keys.forEach((key, i) => {
+    const g = S.data.topologies[key].discrete?.[S.method]?.growth ?? 0;
+    if (S.share[i] > 0 && g > growth) { growth = g; where = key; }
+  });
+  if (growth > 1 + 1e-9) {
+    const on = topoLabel(where).map((s) => `${s.name} ${s.on ? 'on' : 'off'}`).join(', ');
+    out.push(`${METHOD_NAMES[S.method] ?? S.method} is unstable at this step: with ${on || 'this topology'}, errors grow ×${growth.toFixed(4)} per step. The results are not trustworthy; pick another method or a smaller step.`);
+  }
+  const box = $('quality');
+  box.replaceChildren(...out.map((text) => Object.assign(document.createElement('p'), { textContent: `⚠ ${text}` })));
+  box.hidden = !out.length;
 }
 
 // ------------------------------------------------------------------ topologies
@@ -456,13 +504,14 @@ function matricesHtml(key) {
     .map((e) => `<tr><td style="text-align:left">${fmt(e.re)}${e.im ? ` ± ${fmt(Math.abs(e.im))}j` : ''}</td><td>${fmt(Math.hypot(e.re, e.im) * h)}</td></tr>`).join('');
   // t.dependent names the derivative side (v_L for an inductor, i_C for a capacitor); show the state.
   const dual = (lab) => (lab.startsWith('V_') ? `I_${lab.slice(2)}` : `V_${lab.slice(2)}`);
+  const step = S.method === S.data.method ? t : t.discrete[S.method];
   const dep = t.dependent.length
     ? ` Dependent states here, set by the others: ${t.dependent.map((l) => labelHtml(dual(l))).join(', ')}.`
     : ' All states are independent here.';
   return `
     <div class="mat"><h3>Continuous model (reduced)</h3><p>ẋ = A x + B u between switching instants; dependent states follow the others.</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.A }, { labels: ul, m: t.B }])}</div></div>
     <div class="mat"><h3>State reset</h3><p>x⁺ = J x + K u keeps the total charge of connected capacitors and the total flux linkage of connected inductors. It is applied every step; a state that already fits this topology is left unchanged.${dep}</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.J }, { labels: ul, m: t.K }])}</div></div>
-    <div class="mat"><h3>Discrete step</h3><p>x[k+1] = A<sub>d</sub> x⁺ + B<sub>d</sub> u, h = ${esc(eng(h, 's'))}, ${esc(METHOD_NAMES[S.data.method] || S.data.method)}</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.Ad }, { labels: ul, m: t.Bd }])}</div></div>
+    <div class="mat"><h3>Discrete step</h3><p>x[k+1] = A<sub>d</sub> x⁺ + B<sub>d</sub> u, h = ${esc(eng(h, 's'))}, ${esc(METHOD_NAMES[S.method] || S.method)}</p><div class="scroll">${matTable(xl, [{ labels: xl, m: step.Ad }, { labels: ul, m: step.Bd }])}</div></div>
     <div class="mat"><h3>Natural modes</h3><p>Eigenvalues of A for the independent states. |λ|h well below 1 means the step resolves that mode.</p><div class="scroll"><table class="m"><thead><tr><th style="text-align:left">λ (1/s)</th><th>|λ|h</th></tr></thead><tbody>${eigRows}</tbody></table></div></div>`;
 }
 

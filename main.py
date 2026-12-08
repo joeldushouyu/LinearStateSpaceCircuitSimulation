@@ -12,9 +12,13 @@ Nothing runs on import; use Simulation.run_simulation() from Python.
 """
 import argparse
 import logging
+import sys
 
 from circuits import CIRCUITS, load_netlist_file
 from util import INTEGRATION_METHODS
+
+# Fewer steps per switching period than this get a warning (web/sim.js has the same).
+MIN_STEPS_PER_PERIOD = 20
 
 
 def compare_with_reference(sim_csv: str, reference_csv: str, label: str = "PLECS"):
@@ -79,6 +83,10 @@ def main(argv=None):
         fs = circuit.switch_frequency * oversample
         csv = args.csv or f"csv_data/{circuit.name}_x{oversample:g}.csv"
     end = args.end if args.end is not None else circuit.end_time
+    if circuit.switch_frequency and fs / circuit.switch_frequency < MIN_STEPS_PER_PERIOD:
+        print(f"warning: only {fs / circuit.switch_frequency:.3g} steps per switching period (at least "
+              f"{MIN_STEPS_PER_PERIOD} recommended); switching instants snap to a coarse grid, so ripple, "
+              "averages and diode timing can be far off", file=sys.stderr)
 
     ss = run_simulation(circuit.netlist, end, fs, supress_inconsistency=circuit.supress_inconsistency,
                         integration_method=args.method or circuit.integration_method,
