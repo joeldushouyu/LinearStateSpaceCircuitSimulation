@@ -1,0 +1,119 @@
+/* Shared by index.html (the gallery) and editor.html. */
+/* VOICE work: a lab bench page for power-electronics and HIL engineers
+   IDEA a bench: the schematic on the left, an oscilloscope with logic-analyser rows on the right, the matrices underneath
+   PICTURE the live scope + schematic pair, driven by one playhead
+   COLOUR ice ground, ink, hot pink for what is switched on / the playhead; trace colours from a scope's channel set
+   TYPE Space Grotesk 500 for titles and figures + Inter for text
+   LAYOUT laptop: title row, then schematic | scope side by side, matrices band below; phone: title, tabs, schematic, scope, controls, matrices */
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--panel:light-dark(#f4fbfd,#0b2f3d);--ink:light-dark(#06222e,#e4f3f8);--mute:light-dark(#4b6874,#8fb0bd);--line:light-dark(#b6d6e1,#1c4a5b);--accent:light-dark(#e0156a,#ff4f93);--accent-soft:light-dark(#ffd6e6,#5a1934);--neg:light-dark(#0a7c95,#47c3df)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.fig-num{font-family:"Space Grotesk",Inter,system-ui,sans-serif;font-weight:500;letter-spacing:-.02em;line-height:1.05}
+h1{font-size:clamp(32px,4.2vw,48px);margin:0}
+h2{font-size:28px;margin:0 0 6px}
+h3{font-size:18px;margin:0 0 8px}
+a{color:inherit}
+.band{padding-block:clamp(20px,3vw,40px);padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1400px;margin:0 auto}
+.top{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:12px 40px;align-items:end;padding-bottom:16px}
+.lead{margin:12px 0 0;max-width:62ch;color:var(--ink)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.tabs button{font:500 15px Inter,sans-serif;padding:10px 16px;min-height:44px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.tabs button:hover{border-color:var(--ink)}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.bench{display:grid;grid-template-columns:minmax(0,var(--left,1fr)) minmax(0,1.25fr);gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.blurb{margin:0 0 8px;color:var(--ink);max-width:60ch}
+.schem-wrap{overflow-x:auto;margin:4px -4px 0}
+.schem-hint{display:none;margin:2px 0 0}
+.schem{display:block;width:100%;height:auto}
+.schem .w{fill:none;stroke:var(--ink);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.schem .thin{stroke-width:1.8}
+.schem .plate{stroke-width:3.2}
+.schem .core{stroke-width:2.4}
+.schem .src{fill:var(--panel)}
+.schem .tri{fill:var(--panel)}
+.schem .lever{stroke:var(--ink);stroke-width:2.6;stroke-linecap:round}
+.schem .contact{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+.schem .part.S .closed{display:none}
+.schem .part.S.on .closed{display:inline;stroke:var(--accent)}
+.schem .part.S.on .open{display:none}
+.schem .part.D.on .tri{fill:var(--accent);stroke:var(--accent)}
+.schem .part.D.on line{stroke:var(--accent)}
+.schem text{font:13px Inter,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.schem text.lab{font:600 14px Inter,sans-serif}
+.schem text.val{fill:var(--mute)}
+.schem text.live{fill:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
+.schem circle.dot{fill:var(--ink)}
+.controls{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 14px;align-items:center;margin-top:14px}
+.controls label{font-size:14px;color:var(--mute);white-space:nowrap}
+.controls output{font:500 15px "Space Grotesk",Inter,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;order:2;min-width:9ch;text-align:right}
+.slider{display:flex;gap:10px;align-items:center}
+input[type=range]{flex:1;accent-color:var(--accent);height:32px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{font:500 14px Inter,sans-serif;min-height:40px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.btn:hover{border-color:var(--ink)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--bg);min-width:88px}
+.btn:focus-visible,.tabs button:focus-visible,.chip:focus-visible,.topo:focus-visible,#scope:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.toggle{display:inline-flex;gap:8px;align-items:center;font-size:14px;cursor:pointer}
+.toggle input{width:18px;height:18px;accent-color:var(--accent)}
+.toggle[aria-disabled=true]{opacity:.5}
+.scope-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:baseline}
+.clock{font:500 15px "Space Grotesk",Inter,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;min-width:25ch}
+.readout{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5em,1fr));gap:4px 16px;margin:12px 0 4px}
+.readout small{display:block;font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.readout .fig-num{font-size:clamp(22px,2.6vw,30px);white-space:nowrap}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.chip{display:inline-flex;gap:6px;align-items:center;font:500 13px Inter,sans-serif;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--mute);cursor:pointer;min-height:32px}
+.chip i{width:14px;height:3px;border-radius:2px;background:currentColor;display:inline-block}
+.chip[aria-pressed=true]{color:var(--ink);border-color:var(--ink)}
+.fig{position:relative;min-height:420px;touch-action:pan-y}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.below{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;margin-top:16px}
+.topo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px}
+.topo{text-align:left;font:13px Inter,sans-serif;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;position:relative;overflow:hidden}
+.topo b{font-weight:600}
+.topo .bits{display:flex;flex-wrap:wrap;gap:3px;margin-bottom:4px}
+.topo .bit{font:600 11px Inter,sans-serif;padding:1px 5px;border-radius:4px;border:1px solid var(--line);color:var(--mute)}
+.topo .bit.on{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.topo .share{position:absolute;left:0;bottom:0;height:3px;background:var(--ink);opacity:.5}
+.topo.unvisited{opacity:.45}
+.topo.active{box-shadow:inset 0 0 0 2px var(--accent)}
+.topo.pinned{background:var(--accent-soft)}
+.mats{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:12px}
+.mat h3{font-size:16px}
+.mat p{margin:0 0 6px;font-size:14px;color:var(--mute)}
+.scroll{overflow-x:auto}
+table.m{border-collapse:collapse;font:12.5px Inter,sans-serif;font-variant-numeric:tabular-nums}
+table.m th{font-weight:500;color:var(--mute);padding:3px 6px;text-align:right;white-space:nowrap}
+table.m td{padding:3px 6px;text-align:right;white-space:nowrap;border-radius:3px}
+table.m td.z{color:var(--line)}
+table.m td.sep,table.m th.sep{border-left:1px solid var(--ink)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:12px;margin:10px 0 0}
+.fig-num{font-size:26px;font-variant-numeric:tabular-nums}
+.figs small{display:block;font-size:13px;color:var(--mute)}
+.event table{width:100%}
+.limits{font-size:14px;color:var(--mute);margin:0;padding-left:18px}
+details summary{cursor:pointer;font-weight:500}
+pre{overflow-x:auto;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);padding:12px;border-radius:8px;border:1px solid var(--line)}
+footer{color:var(--mute);font-size:14px}
+#check{white-space:pre-wrap}
+@media(max-width:1000px){.bench,.below,.top{grid-template-columns:minmax(0,1fr)}.tabs{justify-content:flex-start}}
+@media(max-width:600px){.fig{min-height:340px}.card{padding:12px}h2{font-size:24px}
+.lead .more{display:none}
+.tabs{flex-wrap:nowrap;overflow-x:auto;margin:0 -16px;padding:0 16px 4px;scrollbar-width:none}.tabs button{flex:none}
+.ex-card{display:contents}.ex-head{order:-2}.ex-body{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}.bench>.scope-card{order:-1}
+.bench.wide .schem-hint{display:block}.bench.wide .schem{min-width:680px!important}.bench.wide .schem text{font-size:13px}.bench.wide .schem text.lab{font-size:14px}
+.controls{grid-template-columns:minmax(0,1fr)}.slider{flex-wrap:wrap}.slider output{order:0;text-align:left}
+.schem text{font-size:16px}.schem text.lab{font-size:17px}
+.scope-head .row{gap:6px}.btn{padding:8px 10px}.clock{min-width:0}}
+/* parts added for the editor's circuits */
+.schem text.glyph{font:600 15px Inter,sans-serif;stroke:none}
+/* index.html?embed, inside editor.html */
+.embed .top,.embed footer,.embed #how{display:none}
+.embed body{background:var(--bg)}
+.embed main{padding:0}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}

@@ -1,0 +1,8 @@
+# The simulator modules (repository root) that web/circuit_data.py imports.
+# web/py-worker.js loads them into Pyodide; .github/workflows/pages.yml copies
+# them to web/py/ for GitHub Pages; tests/test_circuit_data.py checks the list.
+Element.py
+FormNetworkMatrix.py
+Simulation.py
+SimulationMessage.py
+util.py

@@ -51,6 +51,26 @@ python -m http.server 8765 --directory web   # then open http://localhost:8765/?
 ```
 `?check` compares the JavaScript step with the Python outputs (expect ~1e-15).
 
+`web/editor.html` is a schematic editor: place R, L, C, sources, switches, diodes, meters,
+dependent sources and transformers, wire them and press Run. The repository's Python runs in the
+browser ([Pyodide](https://pyodide.org), loaded from the jsDelivr CDN on the first Run) and derives
+every topology; the viewer above then steps it. Locally it needs the repository root served, so
+the worker can fetch the Python modules:
+```bash
+python -m http.server 8766                   # then open http://localhost:8766/web/editor.html
+```
+`http://localhost:8766/web/editor.html?check` builds each editor example in Pyodide and compares
+it with a full `run_simulation`. File > Download netlist writes a `.cir` file that also runs natively:
+```bash
+python main.py --netlist my_circuit.cir --plot
+```
+Limits: a transformer's coupling must be below 1 and every part must connect to ground. The
+simulator ties a capacitor directly across a sine or controlled source (or an inductor carrying
+only such a current) to the source without its derivative, so that current (voltage) is lost; a
+diode in a loop of only sources and switches may not be decidable. The editor lists these cases
+before a run, with the fix (a resistor). `web/py-modules.txt` lists the Python modules the editor
+loads; keep it in step with the imports of `web/circuit_data.py` (a test checks it).
+
 
 ## For running the npu code
 Tested on a Ryzen AI Max (Strix Halo, `npu2`) with the in-kernel `amdxdna` driver, XRT 2.27 and

@@ -7,6 +7,31 @@
 
 const flat = (m) => Float64Array.from(m.flat());
 
+// util.INTEGRATION_METHODS, as the pages name them.
+export const METHOD_NAMES = {
+  zoh: 'exact zero-order hold', trapezoid: 'trapezoidal', backward_euler: 'backward Euler',
+  radau: 'Radau IIA', pade03: 'Padé (0,3)', pade02: 'Padé (0,2)', forward_euler: 'forward Euler',
+};
+
+// The voltmeter and ammeter added for each diode's decision (parts.js D: VM_D1, AM_D1).
+export const isDiodeMeter = (name) => /^(VM|AM)_/.test(name);
+
+// Largest difference between a run and Python's outputs (ref.y[step][output]),
+// relative to each output's largest magnitude: { worst, where }.
+export function worstDifference(outputs, run, ref) {
+  let worst = 0, where = '';
+  outputs.forEach((o, i) => {
+    let scale = 0, err = 0;
+    for (let k = 0; k < run.steps; k++) {
+      scale = Math.max(scale, Math.abs(ref.y[k][i]));
+      err = Math.max(err, Math.abs(run.y[i][k] - ref.y[k][i]));
+    }
+    const rel = err / (scale || 1);
+    if (rel >= worst) { worst = rel; where = o.name; }
+  });
+  return { worst, where };
+}
+
 export function prepare(data) {
   const nx = data.states.length, nu = data.sources.length, ny = data.outputs.length;
   const d = data.diode_index.length;
@@ -16,7 +41,8 @@ export function prepare(data) {
       key,
       C1: flat(t.C1_DSW), ABCD: flat(t.ABCD),
       Ad: flat(t.Ad), Bd: flat(t.Bd), Cy: flat(t.Cy), Dy: flat(t.Dy),
-      J: flat(t.J), K: flat(t.K), J0: flat(t.J0), K0: flat(t.K0),
+      J: flat(t.J), K: flat(t.K),
+      J0: t.J0 && flat(t.J0), K0: t.K0 && flat(t.K0),   // gallery comparison reset only
     };
   }
   return { data, nx, nu, ny, d, topo, keys: Object.keys(data.topologies) };

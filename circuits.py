@@ -1,13 +1,20 @@
 """Netlists of the circuits studied in the thesis.
 
 Netlist line formats (see FormNetworkMatrix.read_netlis_description):
-    V<name>, n+, n-, amplitude, frequency        source (frequency 0 = DC)
+    V<name>, n+, n-, amplitude, frequency        voltage source (frequency 0 = DC)
+    I<name>, n+, n-, amplitude, frequency        current source, flowing from n+ to n- inside it
     S<name>, n+, n-, ON|OFF, f_sw, duty, delay   PWM switch (ON = high at the start of each period)
-    D<name>, n+, n-, ON|OFF, <voltmeter>, <ammeter>
-    L<name>, n+, n-, L [, [mutual names], [k factors]]
+    D<name>, n+, n-, ON|OFF, <voltmeter>, <ammeter>   diode, anode n+; the meters measure it
+    L<name>, n+, n-, L [, [mutual names], [k factors]]  (coupled inductors: 0 < k < 1)
     C<name>, n+, n-, C          R<name>, n+, n-, R
+    VCVS<name>, n+, n-, gain, <voltmeter>        VCIS: current source, gain in A/V
+    ICVS<name>, n+, n-, gain, <ammeter>          ICIS: current source, gain in A/A
     VM<name>, n+, n-            AM<name>, n+, n-       meters (the outputs)
+Node 0 is ground.  A netlist file (see load_netlist_file) adds the time step
+and end time in comment lines; the web circuit editor writes such files.
 """
+import os
+import re
 from dataclasses import dataclass
 
 
@@ -198,3 +205,29 @@ CIRCUITS = {
     "full_bridge_llc": full_bridge_llc,
     "boost_pfc_half_bridge_llc": boost_pfc_half_bridge_llc,
 }
+
+
+def load_netlist_file(path: str) -> tuple[Circuit, float]:
+    """Read a netlist file; returns the circuit and its step rate fs (1/s).
+
+    Lines starting with # are comments, except settings of the form
+    "# fs = 4e6", "# end = 1e-3", "# method = zoh" and "# f_sw = 1e5".
+    """
+    settings: dict[str, str] = {}
+    netlist: list[str] = []
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            m = re.fullmatch(r"#\s*(fs|end|method|f_sw)\s*=\s*(\S+)", line)
+            if m:
+                settings[m[1]] = m[2]
+            elif line and not line.startswith("#"):
+                netlist.append(line)
+    if "fs" not in settings or "end" not in settings:
+        raise ValueError(f"{path}: needs '# fs = <steps per second>' and '# end = <seconds>' lines")
+    name = os.path.splitext(os.path.basename(path))[0]
+    # The initial-topology check is skipped, as in the web editor: a first
+    # topology with dependent states is handled by the state reset.
+    circuit = Circuit(name, netlist, float(settings.get("f_sw", 0)), float(settings["end"]),
+                      supress_inconsistency=True, integration_method=settings.get("method", "zoh"))
+    return circuit, float(settings["fs"])

@@ -196,6 +196,10 @@ class SwitchOversampleModule(SimulationModule):
             self.oversample_message.notify_result(self.switch_state_dict, self.switch_states_receive.copy(), self.cur_system_time)
 
 
+class TopologyError(RuntimeError):
+    """Building the matrices of one switch/diode state failed."""
+
+
 @dataclass
 class TopologyMatrices:
     """Everything precomputed for one switch/diode state.
@@ -311,16 +315,45 @@ class StateSpaceSimulationModule(SimulationModule):
             expected = self.switch_index_label_map[idx][1 if state else 0]
             assert expected == self.network_matrix.s_labels[idx]
 
-    def iterative_all_possible_switch_scenarion(self):
-        """Precompute every topology (or load them from cache_file)."""
+    def describe_switch_states(self, bool_states: list[bool]) -> str:
+        """E.g. "S1 on, D1 off", in s_labels order."""
+        net = self.network_matrix
+        names = [net.m_column_labels_to_obj_map[self.switch_index_label_map[i][0]].name for i in range(len(bool_states))]
+        return ", ".join(f"{n} {'on' if on else 'off'}" for n, on in zip(names, bool_states))
+
+    def iterative_all_possible_switch_scenarion(self, progress=None):
+        """Precompute every topology (or load them from cache_file).
+
+        progress(done, total) is called after each topology.  A failure is
+        re-raised as TopologyError naming the switch/diode states.
+        """
         current_switch_states = self.switch_state.copy()
         if self.cache_file is None:
-            for case in range(2 ** self.network_matrix.s_labels_size):
-                bool_states, _ = int_to_binary_list(case, self.network_matrix.s_labels_size)
-                self.swap_difference(bool_states)
+            n = self.network_matrix.s_labels_size
+            for case in range(2 ** n):
+                bool_states, _ = int_to_binary_list(case, n)
+                try:
+                    self.swap_difference(bool_states)
+                except Exception as e:
+                    raise TopologyError(f"{self.describe_switch_states(bool_states) or 'the circuit'}: "
+                                        f"{type(e).__name__}: {e}") from e
+                if progress is not None:
+                    progress(case + 1, 2 ** n)
         else:
             self._load_M_cache_from_file(self.cache_file)
         self.swap_difference(current_switch_states)
+
+    def build_all_topologies(self, progress=None):
+        """Precompute every topology without running the simulation.
+
+        The external switches are first put in their netlist state, which is
+        what the switch message at t = 0 does in a run (each switch column of
+        the network matrix starts in that form).
+        """
+        for i in self.external_switch_index:
+            ele = self.network_matrix.m_column_labels_to_obj_map[self.switch_index_label_map[i][0]]
+            self.switch_state[i] = bool(ele.initial_switch_state)
+        self.iterative_all_possible_switch_scenarion(progress)
 
     def swap_col_and_update(self, label_to_Swap: list[str], assert_no_cache=False):
         for lab in label_to_Swap:
@@ -423,7 +456,7 @@ class StateSpaceSimulationModule(SimulationModule):
         # largest entry of 1.  The run-time round-off test then needs a single
         # threshold per step, IMPULSE_REL_TOL * sum|[x; u]| (see update_diodes),
         # which the NPU computes with one vector reduction.
-        row_max = np.maximum(np.abs(imp_x).max(axis=1), np.abs(imp_u).max(axis=1))
+        row_max = np.maximum(np.abs(imp_x).max(axis=1, initial=0.0), np.abs(imp_u).max(axis=1, initial=0.0))
         row_max[row_max == 0] = 1.0
         imp_x /= row_max[:, None]
         imp_u /= row_max[:, None]

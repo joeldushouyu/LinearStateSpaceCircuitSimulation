@@ -19,3 +19,5 @@ cppReadCircuitDataLibrary/final_config.json
 cppReadCircuitDataLibrary/circuitConfig.hpp
 cppReadCircuitDataLibrary/npuSim.csv
 cppReadCircuitDataLibrary/hostSim.csv
+# copied by the Pages workflow for the circuit editor
+web/py/

@@ -4,6 +4,7 @@ Run with:  python -m pytest -q tests
 """
 import math
 import os
+import sys
 
 import numpy as np
 import pandas as pd
@@ -144,6 +145,46 @@ def test_two_independent_sources():
     net = ["Va, N1, 0, 5, 0", "Ra, N1, N2, 1", "Vb, N3, 0, 3, 0", "Rb, N3, N2, 1", "C1, N2, 0, 1e-6", "VM1, N2, 0"]
     df = outputs(sim(net, 20e-6, 1e6))
     assert df.VM1.values[-1] == pytest.approx(4.0)
+
+
+def test_current_source_charges_rc():
+    """1 A into R || C: v = R (1 - exp(-t / RC))."""
+    R, C = 10.0, 1e-6
+    df = outputs(sim(["I1, 0, N1, 1, 0", f"R1, N1, 0, {R}", f"C1, N1, 0, {C}", "VM1, N1, 0"], 50e-6, 1e6))
+    np.testing.assert_allclose(df.VM1.values, R * (1 - np.exp(-df.time.values / (R * C))), atol=1e-9)
+
+
+def test_lc_without_resistors():
+    """No resistor at all (the F block of the network matrix is empty): v_C = V (1 - cos wt)."""
+    L, C = 1e-3, 1e-6
+    df = outputs(sim(["V1, N1, 0, 10, 0", f"L1, N1, N2, {L}", f"C1, N2, 0, {C}", "VM1, N2, 0"], 200e-6, 1e6))
+    w = 1 / math.sqrt(L * C)
+    np.testing.assert_allclose(df.VM1.values, 10 * (1 - np.cos(w * df.time.values)), atol=1e-6)
+
+
+def test_circuit_without_states():
+    """A resistive divider has no state; the step is the output equation alone."""
+    df = outputs(sim(["V1, N1, 0, 10, 0", "R1, N1, N2, 3", "R2, N2, 0, 2", "VM1, N2, 0"], 5e-6, 1e6))
+    np.testing.assert_allclose(df.VM1.values, 4.0)
+
+
+def test_inductors_in_series_share_one_current():
+    """L1 and L2 in series: one state is dependent from the start (needs the
+    initial-topology check off); together they act as L1 + L2."""
+    L = 1e-3
+    net = ["V1, N1, 0, 10, 0", f"L1, N1, N2, {L}", f"L2, N2, N3, {L}", "R1, N3, 0, 1", "VM1, N3, 0"]
+    df = outputs(sim(net, 1e-3, 1e5, supress_inconsistency=True))
+    np.testing.assert_allclose(df.VM1.values, 10 * (1 - np.exp(-df.time.values / (2 * L))), atol=1e-9)
+
+
+def test_netlist_file(tmp_path):
+    from circuits import load_netlist_file
+    p = tmp_path / "rc.cir"
+    p.write_text("# from the editor\n# fs = 1e5\n# end = 3e-3\n# method = zoh\n"
+                 "Vin, N1, 0, 10, 0\nR1, N1, NA, 1000\nC1, NA, 0, 1e-6\nVM1, NA, 0\n")
+    c, fs = load_netlist_file(str(p))
+    assert (fs, c.end_time, c.integration_method, c.name) == (1e5, 3e-3, "zoh", "rc")
+    assert c.netlist == ["Vin, N1, 0, 10, 0", "R1, N1, NA, 1000", "C1, NA, 0, 1e-6", "VM1, NA, 0"]
 
 
 def _charge_sharing(C1, C2, order):
@@ -289,3 +330,18 @@ def test_full_bridge_llc_runs_close_to_plecs():
     ref = plecs[[k for k in plecs.columns if k.startswith("Vmout:")][0]].values[plecs.iloc[:, 0].values >= 0.8e-3]
     assert df.VMout.values[df.time.values >= 0.8e-3].mean() == pytest.approx(ref.mean(), rel=0.1)
 
+
+
+def test_short_current_source_line_names_the_element():
+    import pytest
+    from FormNetworkMatrix import system_realization
+    with pytest.raises(ValueError, match="I1: a current source line"):
+        system_realization(["I1, N1, 0, 1", "R1, N1, 0, 1", "VM1, N1, 0"], True)
+
+
+def test_main_needs_exactly_one_circuit():
+    import subprocess
+    root = os.path.join(os.path.dirname(__file__), "..")
+    for args in ([], ["buck", "--netlist", "x.cir"]):
+        r = subprocess.run([sys.executable, "main.py", *args], capture_output=True, text=True, cwd=root)
+        assert r.returncode == 2 and "netlist" in r.stderr

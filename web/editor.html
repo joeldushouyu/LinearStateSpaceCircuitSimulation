@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Circuit editor · Switched circuits as matrices</title>
+<meta name="description" content="Draw a switched circuit and simulate it in your browser: the repository's Python builds one state-space model per switch and diode state, with a charge- and flux-conserving state reset.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+<header class="band wrap top">
+  <div>
+    <h1>Circuit editor</h1>
+    <p class="lead">Draw a circuit and press Run. The repository's own Python, running in this browser, derives one state-space model per switch and diode state; the viewer below then steps it like the <a href="./">gallery examples</a>. Nothing is uploaded.</p>
+  </div>
+  <nav class="tabs" aria-label="Pages"><a class="tablink" href="./">Gallery</a></nav>
+</header>
+
+<main class="band wrap" style="padding-top:0">
+  <section class="card" aria-label="Editor">
+    <div class="toolbar">
+      <button class="btn primary" id="run" type="button" title="Build the matrices and simulate (Ctrl+Enter)">Run</button>
+      <span class="sep" aria-hidden="true"></span>
+      <button class="btn" id="mode-select" type="button" aria-pressed="true" title="Select and move parts (Esc)">Select</button>
+      <button class="btn" id="mode-wire" type="button" aria-pressed="false" title="Draw wires (W)">Wire</button>
+      <button class="btn" id="rotate" type="button" title="Rotate the selected part (R)">Rotate</button>
+      <button class="btn" id="delete" type="button" title="Delete the selection (Delete)">Delete</button>
+      <button class="btn" id="undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
+      <button class="btn" id="redo" type="button" title="Redo (Ctrl+Shift+Z)">Redo</button>
+      <span class="sep" aria-hidden="true"></span>
+      <label class="toggle" for="examples">Start from
+        <select id="examples" class="btn"></select>
+      </label>
+      <details class="menu">
+        <summary class="btn">File</summary>
+        <div class="menu-items">
+          <button class="btn" id="save-json" type="button">Save drawing (.json)</button>
+          <button class="btn" id="open-json" type="button">Open drawing…</button>
+          <button class="btn" id="save-netlist" type="button">Download netlist (.cir) for main.py</button>
+          <button class="btn" id="share" type="button">Copy a link to this drawing</button>
+        </div>
+      </details>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+    </div>
+
+    <div class="ed-grid">
+      <div class="palette" id="palette" role="toolbar" aria-orientation="vertical" aria-label="Parts: pick one, then click on the canvas (or press Enter) to place it"></div>
+      <div class="canvas-box">
+        <svg id="canvas" class="schem" tabindex="0" role="application" aria-label="Schematic. Pick a part from the palette, then click or press Enter to place it; W draws wires, R rotates, Delete removes, the arrow keys move the selected part, F fits the view."></svg>
+        <p class="empty" id="empty" hidden>Pick a part from the palette, or <b>Start from</b> an example.</p>
+        <div class="zoom" role="group" aria-label="Zoom">
+          <button class="btn" id="zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+          <button class="btn" id="zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+          <button class="btn" id="zoom-fit" type="button" title="Fit the drawing (F)">Fit</button>
+        </div>
+        <p class="hint" id="hint"></p>
+      </div>
+      <aside class="inspector" aria-label="Properties">
+        <div id="props"></div>
+        <div id="problems" class="problems" aria-live="polite"></div>
+      </aside>
+    </div>
+    <p class="note" id="status" role="status"></p>
+  </section>
+
+  <pre id="check" hidden></pre>
+  <section id="results" hidden aria-label="Simulation results">
+    <p class="stale" id="stale" hidden>The results below are from an earlier version of the drawing. Press Run to update them.</p>
+    <iframe id="viewer" title="Simulation results"></iframe>
+  </section>
+
+  <section class="card" style="margin-top:16px" aria-labelledby="ed-how">
+    <h2 id="ed-how">Notes</h2>
+    <ul class="limits">
+      <li>Keys: R rotate, W wire, G ground, F fit, Enter place (in the canvas), arrows move the selected part, Delete remove, Esc stop or deselect, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+Enter run. Values take SI prefixes (4.7µ, 10k, 1meg); M is mega and m is milli.</li>
+      <li>Ideal switches and diodes; linear R, L, C, coupled inductors (k below 1) and controlled sources. A diode gets a voltmeter and an ammeter added for its decision (VM_D1, AM_D1).</li>
+      <li>Every switch and diode state is built before the run: n switches and diodes give 2<sup>n</sup> models. The page allows up to 7.</li>
+      <li>Switching instants land on the step grid, so pick a time step well below the switching period (Run settings, with nothing selected).</li>
+      <li>From a clone: run <code>python -m http.server</code> in the repository root and open <code>/web/editor.html</code>; Python still comes from the Pyodide CDN (jsDelivr, a pinned version). <i>File → Download netlist</i> writes a file that <code>python main.py --netlist file.cir</code> runs natively (CSV, plots, and <code>--h5</code> for the C++/NPU code).</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="band wrap" style="padding-top:0">
+  Source: <a href="https://github.com/joeldushouyu/LinearStateSpaceCircuitSimulation">LinearStateSpaceCircuitSimulation on GitHub</a>. Python in the browser: <a href="https://pyodide.org">Pyodide</a> (numpy, scipy, sympy), loaded from the jsDelivr CDN.
+</footer>
+<script type="module" src="editor.js"></script>
+</body>
+</html>

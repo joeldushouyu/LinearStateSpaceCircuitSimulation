@@ -6,13 +6,14 @@ Examples
     python main.py half_bridge_llc --oversample 40 --plot
     python main.py half_bridge_llc --h5 Metadata_half_bridge_llc_0.004.h5   # matrices for the C++/NPU code
     python main.py half_bridge_llc --compare csv_data/half-bridge-llc-plec-x20.csv
+    python main.py --netlist my_circuit.cir --plot       # a file saved by the web circuit editor
 
 Nothing runs on import; use Simulation.run_simulation() from Python.
 """
 import argparse
 import logging
 
-from circuits import CIRCUITS
+from circuits import CIRCUITS, load_netlist_file
 from util import INTEGRATION_METHODS
 
 
@@ -45,9 +46,10 @@ def compare_with_reference(sim_csv: str, reference_csv: str, label: str = "PLECS
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("circuit", choices=sorted(CIRCUITS))
-    p.add_argument("--oversample", type=float, default=20,
-                   help="simulation steps per switching period (default 20)")
+    p.add_argument("circuit", nargs="?", choices=sorted(CIRCUITS))
+    p.add_argument("--netlist", default=None, help="netlist file to run instead of a named circuit")
+    p.add_argument("--oversample", type=float, default=None,
+                   help="simulation steps per switching period (default 20; a netlist file sets its own step)")
     p.add_argument("--end", type=float, default=None, help="end time in seconds (default: per circuit)")
     p.add_argument("--method", choices=sorted(INTEGRATION_METHODS), default=None,
                    help="discretisation (default: the circuit's, see circuits.py)")
@@ -62,10 +64,21 @@ def main(argv=None):
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING)
     from Simulation import run_simulation
 
-    circuit = CIRCUITS[args.circuit]()
+    if (args.circuit is None) == (args.netlist is None):
+        p.error("give either a circuit name or --netlist FILE")
+    if args.netlist:
+        circuit, fs = load_netlist_file(args.netlist)
+        if args.oversample is not None:
+            if not circuit.switch_frequency:
+                p.error("--oversample needs '# f_sw = ...' in the netlist file")
+            fs = circuit.switch_frequency * args.oversample
+        csv = args.csv or f"csv_data/{circuit.name}.csv"
+    else:
+        circuit = CIRCUITS[args.circuit]()
+        oversample = 20 if args.oversample is None else args.oversample
+        fs = circuit.switch_frequency * oversample
+        csv = args.csv or f"csv_data/{circuit.name}_x{oversample:g}.csv"
     end = args.end if args.end is not None else circuit.end_time
-    fs = circuit.switch_frequency * args.oversample
-    csv = args.csv or f"csv_data/{circuit.name}_x{args.oversample:g}.csv"
 
     ss = run_simulation(circuit.netlist, end, fs, supress_inconsistency=circuit.supress_inconsistency,
                         integration_method=args.method or circuit.integration_method,

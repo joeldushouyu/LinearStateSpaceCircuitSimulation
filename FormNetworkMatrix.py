@@ -358,7 +358,10 @@ def read_netlis_description(
                     ele = DependentElement(labels[0], node_a, node_b, labels[4], factor_val, factor_symbol, "ICIS")
                     symbollic_to_value_map[factor_symbol] = factor_val
                 else:
-                    raise ValueError("Unknown element")
+                    if len(labels) != 5:
+                        raise ValueError(f"{labels[0]}: a current source line is 'name, node+, node-, amplitude, frequency'")
+                    ele = VoltageCurrentSource(labels[0], node_a, node_b, float(labels[3]), float(labels[4]), False)
+                    source_list.append(ele)
             case "L":
                 inductor_symbol = sp.symbols(labels[0])
                 inductor_val = float(labels[3])
@@ -545,6 +548,12 @@ def gen_incident_matrix(
     return A_matrix, tree_port, cotree_port, tree_nonport, cotree_nonport
 
 
+def _block_matrix(rows: list[list[Matrix]]) -> Matrix:
+    """Matrix(rows) for a list of block rows, also when a block row has no rows
+    (sympy cannot infer the column count of an empty block row)."""
+    return Matrix.vstack(*[Matrix.hstack(*row) for row in rows])
+
+
 def system_realization(netList: list[list[str]], supress_inconsistenc=False)->NetworkMatrix:
     """Retrieve the circuit network toplolgy from netList variable
 
@@ -667,7 +676,8 @@ def system_realization(netList: list[list[str]], supress_inconsistenc=False)->Ne
         ele: NonPortElement = ele_name_obj_map[y_ele_name]
         row_in_F.append(ele.voltage_current_relationship(F_labels,ele_name_obj_map))
 
-    F_lower_matrix = sp.Matrix(row_in_F)
+    # no resistors or dependent sources: keep the column count (sp.Matrix([]) is 0 x 0)
+    F_lower_matrix = sp.Matrix(row_in_F) if row_in_F else sp.zeros(0, len(F_labels))
 
     # pprint(F_lower_matrix)
 
@@ -732,7 +742,7 @@ def system_realization(netList: list[list[str]], supress_inconsistenc=False)->Ne
             ],
             [F_ia_hat, F_vb_hat, F_ib_hat, F_va_hat],
         ]
-        M = Matrix(m_)
+        M = _block_matrix(m_)
         m_labels = ia_labels + vb_labels + ib_labels + va_labels
         m_labels_mapping = {m_labels[i]: i for i in range(len(m_labels))}
     elif col2_size == 0:
@@ -753,7 +763,7 @@ def system_realization(netList: list[list[str]], supress_inconsistenc=False)->Ne
             ],
             [F_iy_hat, F_ia_hat, F_vb_hat, F_ib_hat, F_va_hat],
         ]
-        M = Matrix(m_)
+        M = _block_matrix(m_)
         m_labels = iy_labels + ia_labels + vb_labels + ib_labels + va_labels
         m_labels_mapping = {m_labels[i]: i for i in range(len(m_labels))}
     elif col1_size == 0:
@@ -774,7 +784,7 @@ def system_realization(netList: list[list[str]], supress_inconsistenc=False)->Ne
             ],
             [F_vz_hat, F_ia_hat, F_vb_hat, F_ib_hat, F_va_hat],
         ]
-        M = Matrix(m_)
+        M = _block_matrix(m_)
         m_labels = vz_labels + ia_labels + vb_labels + ib_labels + va_labels
         m_labels_mapping = {m_labels[i]: i for i in range(len(m_labels))}
     else:
@@ -797,7 +807,7 @@ def system_realization(netList: list[list[str]], supress_inconsistenc=False)->Ne
             ],
             [F_iy_hat, F_vz_hat, F_ia_hat, F_vb_hat, F_ib_hat, F_va_hat],
         ]
-        M = Matrix(m_)
+        M = _block_matrix(m_)
         m_labels = iy_labels + vz_labels + ia_labels + vb_labels + ib_labels + va_labels
         m_labels_mapping = {m_labels[i]: i for i in range(len(m_labels))}
 

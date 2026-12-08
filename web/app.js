@@ -1,5 +1,5 @@
-import { prepare, simulate, cost } from './sim.js';
-import { drawSchematic, eng } from './schematic.js';
+import { prepare, simulate, cost, METHOD_NAMES, isDiodeMeter, worstDifference } from './sim.js';
+import { drawSchematic, eng, SCHEMATICS } from './schematic.js';
 
 // view: default window in seconds (null = whole run); compare: comparison on at load
 const EXAMPLES = [
@@ -31,9 +31,11 @@ const PALETTE = {
   dark: ['#47c3df', '#a98bff', '#f0a23a', '#4fd18a', '#ff4f93', '#e4f3f8', '#d6b25e', '#8fb0bd'],
 };
 const UNIT_ORDER = ['V', 'A', 'C'];
-const METHOD = { zoh: 'exact zero-order hold' };
 const SPEEDS = { slow: 0.25, normal: 1, fast: 5 };
 const M = { L: 64, R: 14, T: 6, B: 22 };   // scope margins (px)
+
+// ?embed: inside the circuit editor (editor.html), which posts the circuit to show.
+const EMBED = new URLSearchParams(location.search).has('embed');
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -136,6 +138,30 @@ async function select(id) {
   if (token !== selectToken) return;   // another tab was chosen meanwhile
   const link = firstLoad ? linkParams() : {};
   firstLoad = false;
+  show(ex, data, SCHEMATICS[id], link);
+  history.replaceState(null, '', location.search + `#${id}`);   // tab clicks drop the search (see boot)
+}
+
+// A circuit from the editor: { title, data (circuit_data.page_data), sch (netlist.js toSchematic) }.
+function customExample({ title, data }) {
+  const pwm = data.switches.filter((s) => s.kind === 'switch');
+  const freqs = [...new Set(pwm.map((s) => s.f))];
+  const n = data.switches.length;
+  const parts = [`${data.states.length} state${data.states.length === 1 ? '' : 's'}`,
+    `${n} switch${n === 1 ? '' : 'es'} and diode${n === 1 ? '' : 's'}`, `${Object.keys(data.topologies).length} topolog${n ? 'ies' : 'y'}`];
+  return {
+    id: 'custom', title,
+    blurb: `Your circuit: ${parts.join(', ')}. The matrices were built in this browser by the repository's Python (Pyodide); the step below runs in JavaScript.`,
+    // the meters the user placed first; the diode meters the editor adds (VM_D1, AM_D1) on request
+    show: data.outputs.map((o) => o.name).filter((m) => !isDiodeMeter(m)).slice(0, 4),
+    duty: pwm.length <= 3 ? pwm.map((s) => s.name) : [],
+    fsw: freqs.length === 1 ? [freqs[0] / 2, freqs[0] * 2] : null,
+    src: data.sources.length ? [0, 2] : null,
+  };
+}
+
+function show(ex, data, sch, link = {}) {
+  $('ex-title').textContent = ex.title;
   $('ex-blurb').textContent = ex.blurb;
   document.querySelector('.bench').style.setProperty('--left', ex.wide ? '1.2fr' : '1fr');
   document.querySelector('.bench').classList.toggle('wide', !!ex.wide);
@@ -152,7 +178,7 @@ async function select(id) {
   const view = link.zoom ?? ex.view;
   if (view) S.win = [view[0] * data.fs, view[1] * data.fs];
   S.k = link.t != null ? link.t * data.fs : S.win[0];
-  S.schem = drawSchematic($('schem'), id, data.netlist);
+  S.schem = drawSchematic($('schem'), sch, data.netlist);
   $('netlist').textContent = data.netlist.join('\n');
   buildControls();
   buildOverlays();
@@ -160,7 +186,6 @@ async function select(id) {
   rerun();
   buildTopologies();
   renderCost();
-  history.replaceState(null, '', location.search + `#${id}`);   // tab clicks drop the search (see boot)
   setPlaying(S.playing);
   zoomTo(S.win[0], S.win[1]);
 }
@@ -185,7 +210,8 @@ function rerun() {
 }
 
 const paramsAreDefault = () => S.params.fsw === null && S.params.srcScale === 1 && Object.keys(S.params.duty).length === 0;
-const stepsPerPeriod = () => S.data.fs / (S.params.fsw ?? S.data.f_sw);
+// null when nothing switches
+const stepsPerPeriod = () => { const f = S.params.fsw ?? S.data.f_sw; return f ? S.data.fs / f : null; };
 
 function buildControls() {
   const c = $('controls');
@@ -225,16 +251,20 @@ function buildControls() {
   }
   if (ex.fsw) {
     const f0 = data.f_sw;
-    add('fsw', 'Switching f', ex.fsw[0], ex.fsw[1], 1e3, f0, (v) => `${eng(v, 'Hz')}, ${(data.fs / v).toFixed(1)} steps/period`, (v) => {
+    add('fsw', 'Switching f', ex.fsw[0], ex.fsw[1], (ex.fsw[1] - ex.fsw[0]) / 200, f0, (v) => `${eng(v, 'Hz')}, ${(data.fs / v).toFixed(1)} steps/period`, (v) => {
       S.params.fsw = v === f0 ? null : v;
       for (const s of data.switches) if (s.kind === 'switch') S.schem.setValue(s.name, `${eng(v, 'Hz')} · ${Math.round(s.duty * 100)}%`);
     });
   }
-  const src = data.sources[0];
-  add('src', src.name, ex.src[0], ex.src[1], 0.01, 1, (v) => eng(src.amplitude * v, 'V'), (v) => {
-    S.params.srcScale = v;
-    S.schem.setValue(src.name, eng(src.amplitude * v, 'V'));
-  });
+  if (ex.src) {
+    // scales every source; with one source the label shows its value
+    const one = data.sources.length === 1 ? data.sources[0] : null;
+    const text = (src, v) => eng(src.amplitude * v, src.unit) + (src.frequency ? ` ${eng(src.frequency, 'Hz')}` : '');
+    add('src', one ? one.name : 'Sources', ex.src[0], ex.src[1], 0.01, 1, (v) => (one ? text(one, v) : `× ${v.toFixed(2)}`), (v) => {
+      S.params.srcScale = v;
+      for (const src of data.sources) S.schem.setValue(src.name, text(src, v));
+    });
+  }
   const reset = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: 'Reset values' });
   reset.addEventListener('click', () => { for (const r of S.sliders) r(); rerun(); });
   const note = Object.assign(document.createElement('span'), { className: 'note', textContent: 'Same matrices, new switching pattern and input: nothing is re-derived.' });
@@ -304,7 +334,8 @@ function plecsMean(name, t0, t1) {
 
 function updateNotes() {
   const touch = matchMedia('(pointer: coarse)').matches;
-  let note = `Step h = ${eng(1 / S.data.fs, 's')}, ${+stepsPerPeriod().toFixed(1)} steps per switching period. ${touch ? 'Tap or drag sideways on the scope to move the playhead.' : 'Click or drag on the scope to move the playhead; Ctrl + scroll or pinch to zoom.'}`;
+  const spp = stepsPerPeriod();
+  let note = `Step h = ${eng(1 / S.data.fs, 's')}${spp ? `, ${+spp.toFixed(1)} steps per switching period` : ''}. ${touch ? 'Tap or drag sideways on the scope to move the playhead.' : 'Click or drag on the scope to move the playhead; Ctrl + scroll or pinch to zoom.'}`;
   if (S.plecsToggle) {
     const ok = paramsAreDefault();
     S.plecsToggle.setAttribute('aria-disabled', !ok);
@@ -431,7 +462,7 @@ function matricesHtml(key) {
   return `
     <div class="mat"><h3>Continuous model (reduced)</h3><p>ẋ = A x + B u between switching instants; dependent states follow the others.</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.A }, { labels: ul, m: t.B }])}</div></div>
     <div class="mat"><h3>State reset</h3><p>x⁺ = J x + K u keeps the total charge of connected capacitors and the total flux linkage of connected inductors. It is applied every step; a state that already fits this topology is left unchanged.${dep}</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.J }, { labels: ul, m: t.K }])}</div></div>
-    <div class="mat"><h3>Discrete step</h3><p>x[k+1] = A<sub>d</sub> x⁺ + B<sub>d</sub> u, h = ${esc(eng(h, 's'))}, ${esc(METHOD[S.data.method] || S.data.method)}</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.Ad }, { labels: ul, m: t.Bd }])}</div></div>
+    <div class="mat"><h3>Discrete step</h3><p>x[k+1] = A<sub>d</sub> x⁺ + B<sub>d</sub> u, h = ${esc(eng(h, 's'))}, ${esc(METHOD_NAMES[S.data.method] || S.data.method)}</p><div class="scroll">${matTable(xl, [{ labels: xl, m: t.Ad }, { labels: ul, m: t.Bd }])}</div></div>
     <div class="mat"><h3>Natural modes</h3><p>Eigenvalues of A for the independent states. |λ|h well below 1 means the step resolves that mode.</p><div class="scroll"><table class="m"><thead><tr><th style="text-align:left">λ (1/s)</th><th>|λ|h</th></tr></thead><tbody>${eigRows}</tbody></table></div></div>`;
 }
 
@@ -833,7 +864,7 @@ function setupScope() {
   $('zoom-all').addEventListener('click', () => S && zoomTo(0, S.run.steps));
   $('zoom-here').addEventListener('click', () => {
     if (!S) return;
-    const per = stepsPerPeriod();
+    const per = stepsPerPeriod() ?? (S.win[1] - S.win[0]) / 8;
     zoomTo(S.k - 2 * per, S.k + 2 * per);
   });
   new ResizeObserver(() => { if (S) { S.layerKey = ''; frame(true); } }).observe($('scope-box'));
@@ -849,16 +880,7 @@ async function check() {
     const data = await load(ex.id);
     const run = simulate(prepare(data));
     const ref = await (await fetch(`test/${ex.id}.ref.json`)).json();
-    let worst = 0, where = '';
-    data.outputs.forEach((o, i) => {
-      let scale = 0, err = 0;
-      for (let k = 0; k < run.steps; k++) {
-        scale = Math.max(scale, Math.abs(ref.y[k][i]));
-        err = Math.max(err, Math.abs(run.y[i][k] - ref.y[k][i]));
-      }
-      const rel = err / (scale || 1);
-      if (rel >= worst) { worst = rel; where = o.name; }
-    });
+    const { worst, where } = worstDifference(data.outputs, run, ref);
     lines.push(`${ex.id}: ${run.steps} steps, worst relative difference ${worst.toExponential(2)} (${where})`);
   }
   out.textContent = lines.join('\n');
@@ -883,14 +905,34 @@ async function check() {
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', retheme);
   new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   setupScope();
-  const fromUrl = () => {
-    const id = location.hash.slice(1);
-    if (EXAMPLES.some((e) => e.id === id) && id !== S?.ex.id) select(id);
-  };
-  addEventListener('hashchange', fromUrl);
-  addEventListener('popstate', fromUrl);
-  const want = location.hash.slice(1);
-  select(EXAMPLES.some((e) => e.id === want) ? want : 'charge_sharing');
+  if (EMBED) embed();
+  else {
+    const fromUrl = () => {
+      const id = location.hash.slice(1);
+      if (EXAMPLES.some((e) => e.id === id) && id !== S?.ex.id) select(id);
+    };
+    addEventListener('hashchange', fromUrl);
+    addEventListener('popstate', fromUrl);
+    const want = location.hash.slice(1);
+    select(EXAMPLES.some((e) => e.id === want) ? want : 'charge_sharing');
+    if (new URLSearchParams(location.search).has('check')) check();
+  }
   requestAnimationFrame(tick);
-  if (new URLSearchParams(location.search).has('check')) check();
+}
+
+// Inside editor.html: show what the editor posts, and report this page's height
+// so the editor can size the frame. Messages: from the editor { type: 'show',
+// title, data, sch }; to it { type: 'ready' } and { type: 'height', height }.
+function embed() {
+  document.documentElement.classList.add('embed');
+  const parent = window.parent;
+  addEventListener('message', (e) => {
+    if (e.origin !== location.origin || e.source !== parent || e.data?.type !== 'show') return;
+    const { title, data, sch } = e.data;
+    show(customExample({ title, data }), data, sch);
+  });
+  // the body's own height (the document's would never shrink below the frame's)
+  new ResizeObserver(() => parent.postMessage({ type: 'height', height: document.body.offsetHeight }, location.origin))
+    .observe(document.body);
+  parent.postMessage({ type: 'ready' }, location.origin);
 }

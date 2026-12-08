@@ -5,7 +5,8 @@ name: Deploy gallery to GitHub Pages
 on:
   push:
     branches: [half-bridge-for-paper]
-    paths: ["web/**", ".github/workflows/pages.yml"]
+    # web/ plus the simulator modules the circuit editor runs in Pyodide (web/py-modules.txt)
+    paths: ["web/**", ".github/workflows/pages.yml", "*.py"]
   workflow_dispatch:
 
 permissions:
@@ -25,6 +26,10 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
+      - name: Copy the simulator modules for the circuit editor (web/py-worker.js loads py/*.py)
+        run: |
+          mkdir -p web/py
+          cp $(grep -v '^#' web/py-modules.txt) web/py/
       - uses: actions/upload-pages-artifact@v4
         with:
           path: web
